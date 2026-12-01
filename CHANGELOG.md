@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.3](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.2...v1.22.3) (2026-12-01)
+
+### 🏗️ Build System
+
+* **deps:** bump the npm-production group across 1 directory with 2 updates ([#93](https://github.com/devopsgroupeu/openprime-app-backend/issues/93)) ([27af0c5](https://github.com/devopsgroupeu/openprime-app-backend/commit/27af0c5957a072553bef435ac991dff49b1992d6))
+
 ## [1.22.2](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.1...v1.22.2) (2026-12-01)
 
 ### 🐛 Bug Fixes
