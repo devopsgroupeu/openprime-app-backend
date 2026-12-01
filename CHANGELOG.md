@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.1](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.0...v1.22.1) (2026-12-01)
+
+### 🏗️ Build System
+
+* **image:** supply chain gates, UID 1000 and no npm in the runtime image (OP-191) ([#92](https://github.com/devopsgroupeu/openprime-app-backend/issues/92)) ([dbf5a26](https://github.com/devopsgroupeu/openprime-app-backend/commit/dbf5a26e3e9055750624becfcc3230b88533f136))
+
 ## [1.22.0](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.21.25...v1.22.0) (2026-11-27)
 
 ### 🚀 Features
