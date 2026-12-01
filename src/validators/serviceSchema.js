@@ -45,8 +45,9 @@ const FIELD_TYPES = {
  * (environmentsConfig.js `backfillServices`), so treating it as a field made
  * every EKS environment fail generation.
  *
- * Listed by name rather than skipping any unrecognised object, so a typo in a
- * real field name is still rejected instead of being silently accepted.
+ * Listed by name rather than keeping any unrecognised object, so a key that is
+ * neither a catalog field nor listed here is dropped (see validateServices)
+ * instead of being passed through to Injecto.
  */
 const STRUCTURAL_KEYS = new Set(["helmCharts"]);
 
@@ -262,7 +263,9 @@ function checkFieldType(value, expectedType) {
  *   - services is a plain object (not an array, not a string)
  *   - each service key is a known service in the schema
  *   - each service value is a plain object
- *   - each field key is a known field for that service
+ *   - each field key is a known field for that service; a key the catalog
+ *     does not describe is REMOVED FROM `services` IN PLACE and logged, not
+ *     rejected (see below)
  *   - each field value matches the expected type
  *   - number fields are within min/max bounds
  *
@@ -302,6 +305,8 @@ async function validateServices(services, { provider } = {}) {
     return { valid: true, errors };
   }
 
+  const dropped = [];
+
   for (const [serviceName, serviceConfig] of Object.entries(services)) {
     if (!(serviceName in schema)) {
       errors.push(`Unknown service "${serviceName}"`);
@@ -322,8 +327,17 @@ async function validateServices(services, { provider } = {}) {
         continue;
       }
 
+      // The catalog shrinks whenever the templates remove an `@param`, and
+      // templates `main` is live on merge. The wizard stores a default for
+      // every catalog field, so a stored environment then carries keys the
+      // catalog has retired; rejecting them would fail every save and generate
+      // of that environment (found on OP-267 before it merged). Nothing reads
+      // a key the catalog does not describe (templates read only `@param` and
+      // `@section` paths, and the catalog is extracted from the same files),
+      // so drop it: the caller saves or generates without it.
       if (!(fieldName in serviceFields)) {
-        errors.push(`Unknown field "${fieldName}" in service "${serviceName}"`);
+        delete serviceConfig[fieldName];
+        dropped.push(`${serviceName}.${fieldName}`);
         continue;
       }
 
@@ -377,6 +391,10 @@ async function validateServices(services, { provider } = {}) {
         }
       }
     }
+  }
+
+  if (dropped.length > 0) {
+    logger.warn("Dropped service fields the catalog does not describe", { fields: dropped });
   }
 
   return { valid: errors.length === 0, errors };

@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.2](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.1...v1.22.2) (2026-12-01)
+
+### 🐛 Bug Fixes
+
+* **validation:** drop service fields the catalog has retired (OP-267) ([#96](https://github.com/devopsgroupeu/openprime-app-backend/issues/96)) ([c8a778f](https://github.com/devopsgroupeu/openprime-app-backend/commit/c8a778f2fad60f1d7d623f9134d6c4e8fd649040))
+
+## [1.22.1](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.0...v1.22.1) (2026-12-01)
+
+### 🏗️ Build System
+
+* **image:** supply chain gates, UID 1000 and no npm in the runtime image (OP-191) ([#92](https://github.com/devopsgroupeu/openprime-app-backend/issues/92)) ([dbf5a26](https://github.com/devopsgroupeu/openprime-app-backend/commit/dbf5a26e3e9055750624becfcc3230b88533f136))
+
+## [1.22.0](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.21.25...v1.22.0) (2026-11-27)
+
+### 🚀 Features
+
+* **users:** store the setup guide's state in preferences (OP-283) ([#95](https://github.com/devopsgroupeu/openprime-app-backend/issues/95)) ([468c49b](https://github.com/devopsgroupeu/openprime-app-backend/commit/468c49bfd0569a528ba931785a64b9db06fa0fc9))
+
 ## [1.21.25](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.21.24...v1.21.25) (2026-11-23)
 
 ### 🏗️ Build System

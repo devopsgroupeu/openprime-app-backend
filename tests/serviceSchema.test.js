@@ -18,6 +18,7 @@ const {
   resetSchemaCache,
 } = require("../src/validators/serviceSchema");
 const catalogService = require("../src/services/catalogService");
+const { logger } = require("../src/utils/logger");
 const catalogDoc = require("./fixtures/catalogDoc");
 
 const AWS = { provider: "aws" };
@@ -255,10 +256,12 @@ describe("validateServices — invalid inputs", () => {
     expect(result.errors).toContain('Service "vpc" must be a plain object');
   });
 
-  it("rejects an unknown field key", async () => {
-    const result = await validateServices({ eks: { version: "1.34" } }, AWS);
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContain('Unknown field "version" in service "eks"');
+  it("drops a field key the catalog does not describe", async () => {
+    const services = { eks: { enabled: true, version: "1.34" } };
+    const result = await validateServices(services, AWS);
+    expect(result.errors).toEqual([]);
+    expect(result.valid).toBe(true);
+    expect(services.eks).toEqual({ enabled: true });
   });
 
   it("rejects a toggle field with a string value", async () => {
@@ -498,12 +501,97 @@ describe("keys that are structure rather than catalog fields", () => {
     expect(result.valid).toBe(true);
   });
 
-  it("does not open a hole — an unknown field is still rejected", async () => {
+  it("does not pass an unknown key through to Injecto — it is dropped, helmCharts kept", async () => {
     const services = storedEnvironmentServices();
     services.eks.helmChartz = { certManager: { enabled: true } };
     const result = await validateServices(services, AWS);
+    expect(result.valid).toBe(true);
+    expect(services.eks).not.toHaveProperty("helmChartz");
+    expect(services.eks.helmCharts).toEqual(storedEnvironmentServices().eks.helmCharts);
+  });
+});
+
+// The catalog shrinks when the templates remove an `@param` (OP-267 removed
+// six `addon*MostRecent` toggles and `defaultNodeGroupUseLatestAmi`). Every
+// environment created since the runtime catalog went live stores a default for
+// every catalog field (backfillServices → createDefaultServiceConfig in
+// openprime-app), and templates `main` is live on merge, so the stored
+// environment is suddenly older than the catalog. Rejecting the retired keys
+// would fail every save (400) and every generate (422) of those environments.
+describe("fields the catalog has retired", () => {
+  const RETIRED = ["addonCorednsMostRecent", "defaultNodeGroupUseLatestAmi"];
+
+  // The fixture catalog after the templates dropped RETIRED.
+  function catalogWithout(fields) {
+    const doc = structuredClone(catalogDoc);
+    for (const field of fields) delete doc.services.eks.fields[field];
+    return doc;
+  }
+
+  // What the wizard stored against the catalog before the change.
+  function environmentWrittenBeforeTheChange() {
+    return {
+      vpc: { enabled: true, cidr: "10.0.0.0/16", azCount: 2 },
+      eks: {
+        enabled: true,
+        kubernetesVersion: "1.34",
+        addonCorednsMostRecent: true,
+        defaultNodeGroupUseLatestAmi: false,
+        addonVpcCniBeforeCompute: true,
+        helmCharts: { certManager: { enabled: true } },
+      },
+    };
+  }
+
+  beforeEach(() => {
+    expect(Object.keys(catalogDoc.services.eks.fields)).toEqual(expect.arrayContaining(RETIRED));
+    catalogService.getCatalog.mockResolvedValue({
+      doc: catalogWithout(RETIRED),
+      etag: '"fixture-retired"',
+    });
+    logger.warn.mockClear();
+  });
+
+  it("saves: the retired keys are removed, everything else is kept", async () => {
+    const services = environmentWrittenBeforeTheChange();
+    const result = await validateServices(services, AWS);
+    expect(result.errors).toEqual([]);
+    expect(result.valid).toBe(true);
+    expect(services.eks).toEqual({
+      enabled: true,
+      kubernetesVersion: "1.34",
+      addonVpcCniBeforeCompute: true,
+      helmCharts: { certManager: { enabled: true } },
+    });
+    expect(services.vpc).toEqual(environmentWrittenBeforeTheChange().vpc);
+  });
+
+  it("generates: the stored environment passes generation validation", async () => {
+    const services = environmentWrittenBeforeTheChange();
+    const result = await validateServicesForGeneration(services, AWS);
+    expect(result.errors).toEqual([]);
+    expect(result.valid).toBe(true);
+    expect(services.eks).not.toHaveProperty("addonCorednsMostRecent");
+  });
+
+  it("logs which keys it dropped, once per call", async () => {
+    await validateServices(environmentWrittenBeforeTheChange(), AWS);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), {
+      fields: ["eks.addonCorednsMostRecent", "eks.defaultNodeGroupUseLatestAmi"],
+    });
+  });
+
+  it("logs nothing when every key is in the catalog", async () => {
+    catalogService.getCatalog.mockResolvedValue({ doc: catalogDoc, etag: '"fixture-1"' });
+    await validateServices(environmentWrittenBeforeTheChange(), AWS);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("still rejects a service the catalog does not describe", async () => {
+    const result = await validateServices({ ...environmentWrittenBeforeTheChange(), k8s: {} }, AWS);
     expect(result.valid).toBe(false);
-    expect(result.errors).toContain('Unknown field "helmChartz" in service "eks"');
+    expect(result.errors).toContain('Unknown service "k8s"');
   });
 });
 
