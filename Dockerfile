@@ -24,8 +24,12 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# git and ssh for the push jobs (simple-git shells out to them)
-RUN apk add --no-cache git openssh
+# git and ssh for the push jobs (simple-git shells out to them).
+# libcrypto3/libssl3: CVE-2026-124709 (OpenSSL), fixed in 3.5.9-r2, which the
+#   pinned base digest does not carry yet. Remove the upgrade once Dependabot
+#   bumps the digest to a rebuild that includes it.
+RUN apk add --no-cache git openssh \
+ && apk upgrade --no-cache libcrypto3 libssl3
 
 # Install only production dependencies from the lock file (npm ci verifies the
 # integrity hashes in package-lock.json), then remove npm itself: nothing runs
