@@ -244,10 +244,12 @@ describe("validateServices — invalid inputs", () => {
     expect(result.errors).toContain("Services must be a plain object");
   });
 
-  it("rejects an unknown service key", async () => {
-    const result = await validateServices({ foobar: { enabled: true } }, AWS);
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContain('Unknown service "foobar"');
+  it("drops an unknown service key instead of rejecting it", async () => {
+    const services = { foobar: { enabled: true }, vpc: { enabled: true } };
+    const result = await validateServices(services, AWS);
+    expect(result.errors).toEqual([]);
+    expect(result.valid).toBe(true);
+    expect(services).toEqual({ vpc: { enabled: true } });
   });
 
   it("rejects a service value that is not a plain object", async () => {
@@ -306,13 +308,13 @@ describe("validateServices — invalid inputs", () => {
 
   it("collects multiple errors in one pass", async () => {
     const result = await validateServices(
-      { rds: { allocatedStorage: 5, version: 123 }, foobar: {} },
+      { rds: { allocatedStorage: 5, version: 123 }, vpc: true },
       AWS,
     );
     expect(result.valid).toBe(false);
     expect(result.errors).toContain('Field "rds.allocatedStorage" must be >= 20, got 5');
     expect(result.errors).toContain('Field "rds.version" must be of type text, got number');
-    expect(result.errors).toContain('Unknown service "foobar"');
+    expect(result.errors).toContain('Service "vpc" must be a plain object');
   });
 });
 
@@ -450,10 +452,12 @@ describe("validateServicesForGeneration — invalid inputs", () => {
     }
   });
 
-  it("propagates structural errors (unknown service)", async () => {
-    const result = await validateServicesForGeneration({ foobar: { enabled: true } }, AWS);
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContain('Unknown service "foobar"');
+  it("drops an unknown service before generation", async () => {
+    const services = { foobar: { enabled: true } };
+    const result = await validateServicesForGeneration(services, AWS);
+    expect(result.errors).toEqual([]);
+    expect(result.valid).toBe(true);
+    expect(services).toEqual({});
   });
 
   it("propagates structural errors (wrong type)", async () => {
@@ -578,6 +582,7 @@ describe("fields the catalog has retired", () => {
     await validateServices(environmentWrittenBeforeTheChange(), AWS);
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(expect.any(String), {
+      services: [],
       fields: ["eks.addonCorednsMostRecent", "eks.defaultNodeGroupUseLatestAmi"],
     });
   });
@@ -587,11 +592,59 @@ describe("fields the catalog has retired", () => {
     await validateServices(environmentWrittenBeforeTheChange(), AWS);
     expect(logger.warn).not.toHaveBeenCalled();
   });
+});
 
-  it("still rejects a service the catalog does not describe", async () => {
-    const result = await validateServices({ ...environmentWrittenBeforeTheChange(), k8s: {} }, AWS);
+// The wizard offered an External DNS service card until openprime-app 1.20.0
+// (2026-08-31). The templates never rendered it and the catalog never described
+// it, so every environment saved before then failed save (400) and generate
+// (422) with 'Unknown service "externalDns"'.
+describe("services the catalog does not describe", () => {
+  // What the wizard stored before 1.20.0, next to services the catalog knows.
+  function environmentWithTheOldExternalDnsCard() {
+    return {
+      vpc: { enabled: true, cidr: "10.0.0.0/16", azCount: 2 },
+      externalDns: { enabled: false, targetRoleArn: "" },
+    };
+  }
+
+  beforeEach(() => {
+    expect(catalogDoc.services).not.toHaveProperty("externalDns");
+    catalogService.getCatalog.mockResolvedValue({ doc: catalogDoc, etag: '"fixture-1"' });
+    logger.warn.mockClear();
+  });
+
+  it("saves: the service is removed, everything else is kept", async () => {
+    const services = environmentWithTheOldExternalDnsCard();
+    const result = await validateServices(services, AWS);
+    expect(result.errors).toEqual([]);
+    expect(result.valid).toBe(true);
+    expect(services).toEqual({ vpc: environmentWithTheOldExternalDnsCard().vpc });
+  });
+
+  it("generates: an enabled one is removed too, so it never reaches Injecto", async () => {
+    const services = environmentWithTheOldExternalDnsCard();
+    services.externalDns.enabled = true;
+    const result = await validateServicesForGeneration(services, AWS);
+    expect(result.errors).toEqual([]);
+    expect(result.valid).toBe(true);
+    expect(services).not.toHaveProperty("externalDns");
+  });
+
+  it("logs the dropped services and fields in one line", async () => {
+    const services = environmentWithTheOldExternalDnsCard();
+    services.vpc.retiredField = true;
+    await validateServices(services, AWS);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), {
+      services: ["externalDns"],
+      fields: ["vpc.retiredField"],
+    });
+  });
+
+  it("still rejects a known service whose value is not an object", async () => {
+    const result = await validateServices({ externalDns: {}, vpc: "on" }, AWS);
     expect(result.valid).toBe(false);
-    expect(result.errors).toContain('Unknown service "k8s"');
+    expect(result.errors).toEqual(['Service "vpc" must be a plain object']);
   });
 });
 

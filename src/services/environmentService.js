@@ -240,9 +240,6 @@ class EnvironmentService {
       const injectoUrl = process.env.INJECTO_SERVICE_URL;
       const serviceToken = process.env.SERVICE_TOKEN;
 
-      // Prepare configuration data for Injecto
-      const configData = this.prepareInjectoData(environment);
-
       // Validate the services payload before handing it to Injecto. A malformed
       // payload that passes create/update validation (which is structural only)
       // can still produce silently wrong infrastructure — a missing
@@ -261,6 +258,11 @@ class EnvironmentService {
         error.details = errors;
         throw error;
       }
+
+      // Prepared after validation, which drops the services and fields the
+      // catalog does not describe from environment.services in place; built
+      // before it, the copy still carried them to Injecto.
+      const configData = this.prepareInjectoData(environment);
 
       logger.info("Calling Injecto service", {
         url: `${injectoUrl}/process-git-download`,

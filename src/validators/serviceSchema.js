@@ -261,7 +261,9 @@ function checkFieldType(value, expectedType) {
  *
  * Used on create/update to reject malformed payloads early. Checks:
  *   - services is a plain object (not an array, not a string)
- *   - each service key is a known service in the schema
+ *   - each service key is a known service in the schema; a service the
+ *     catalog does not describe is REMOVED FROM `services` IN PLACE and
+ *     logged, not rejected (see below)
  *   - each service value is a plain object
  *   - each field key is a known field for that service; a key the catalog
  *     does not describe is REMOVED FROM `services` IN PLACE and logged, not
@@ -305,11 +307,19 @@ async function validateServices(services, { provider } = {}) {
     return { valid: true, errors };
   }
 
-  const dropped = [];
+  const droppedServices = [];
+  const droppedFields = [];
 
   for (const [serviceName, serviceConfig] of Object.entries(services)) {
+    // A whole service goes the same way as a field (below). The wizard once
+    // offered services the templates never rendered (the External DNS card,
+    // removed in openprime-app 1.20.0), and environments saved before that
+    // still carry them, so every save and generate of such an environment
+    // failed with "Unknown service". Nothing renders a service the catalog
+    // does not describe, so drop it.
     if (!(serviceName in schema)) {
-      errors.push(`Unknown service "${serviceName}"`);
+      delete services[serviceName];
+      droppedServices.push(serviceName);
       continue;
     }
 
@@ -337,7 +347,7 @@ async function validateServices(services, { provider } = {}) {
       // so drop it: the caller saves or generates without it.
       if (!(fieldName in serviceFields)) {
         delete serviceConfig[fieldName];
-        dropped.push(`${serviceName}.${fieldName}`);
+        droppedFields.push(`${serviceName}.${fieldName}`);
         continue;
       }
 
@@ -393,8 +403,11 @@ async function validateServices(services, { provider } = {}) {
     }
   }
 
-  if (dropped.length > 0) {
-    logger.warn("Dropped service fields the catalog does not describe", { fields: dropped });
+  if (droppedServices.length > 0 || droppedFields.length > 0) {
+    logger.warn("Dropped services and fields the catalog does not describe", {
+      services: droppedServices,
+      fields: droppedFields,
+    });
   }
 
   return { valid: errors.length === 0, errors };
@@ -441,7 +454,7 @@ async function validateServicesForGeneration(services, { provider } = {}) {
 
   for (const [serviceName, serviceConfig] of Object.entries(services)) {
     if (!(serviceName in schema) || !isPlainObject(serviceConfig)) {
-      continue; // Already caught by structural validation
+      continue; // Already dropped or rejected by structural validation
     }
 
     // Only check enabled services — disabled services are skipped by
