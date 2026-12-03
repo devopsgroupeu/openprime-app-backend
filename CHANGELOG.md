@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.5](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.4...v1.22.5) (2026-12-03)
+
+### 🐛 Bug Fixes
+
+* **validation:** drop services the catalog does not describe (OP-267) ([#97](https://github.com/devopsgroupeu/openprime-app-backend/issues/97)) ([66a48a2](https://github.com/devopsgroupeu/openprime-app-backend/commit/66a48a2aafe28c7fc8ac1783d17dc0518b55c770)), closes [#96](https://github.com/devopsgroupeu/openprime-app-backend/issues/96)
+
 ## [1.22.4](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.3...v1.22.4) (2026-12-03)
 
 ### 🐛 Bug Fixes
