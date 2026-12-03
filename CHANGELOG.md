@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.4](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.3...v1.22.4) (2026-12-03)
+
+### 🐛 Bug Fixes
+
+* **deps:** upgrade busybox in the runtime image (CVE-2026-140044) ([#98](https://github.com/devopsgroupeu/openprime-app-backend/issues/98)) ([0fda6f3](https://github.com/devopsgroupeu/openprime-app-backend/commit/0fda6f3ba788f6e37303b3dcf1f15c0796e0fa65))
+
 ## [1.22.3](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.2...v1.22.3) (2026-12-01)
 
 ### 🏗️ Build System
