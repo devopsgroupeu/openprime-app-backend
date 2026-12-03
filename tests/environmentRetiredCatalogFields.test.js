@@ -3,6 +3,8 @@
 // describes keys that every stored environment carries (the wizard stores a
 // default for every catalog field). Saving such an environment would answer
 // 400 "Unknown field". It now saves, and the retired keys are not written back.
+// The same holds for a whole service the catalog does not describe: the
+// External DNS card the wizard offered until openprime-app 1.20.0.
 //
 // Over HTTP through the real route, validator, controller and service, so the
 // in-place drop in validateServices is proven to reach the model's update().
@@ -77,5 +79,61 @@ it("saves an environment written against the older catalog, without the retired 
       kubernetesVersion: "1.34",
       helmCharts: { certManager: { enabled: true } },
     },
+  });
+});
+
+it("saves an environment that still carries the old External DNS service, without it", async () => {
+  const res = await request(app)
+    .put("/api/environments/env-mine")
+    .send({
+      name: "prod",
+      provider: "aws",
+      region: "eu-west-1",
+      services: {
+        vpc: { enabled: true, cidr: "10.0.0.0/16" },
+        externalDns: { enabled: false, targetRoleArn: "" },
+      },
+    });
+
+  expect(res.status).toBe(200);
+  expect(environment.update).toHaveBeenCalledTimes(1);
+  expect(environment.update.mock.calls[0][0].services).toEqual({
+    vpc: { enabled: true, cidr: "10.0.0.0/16" },
+  });
+});
+
+describe("generation sends Injecto none of what the catalog does not describe", () => {
+  // The real service, with axios and the catalog mock taken from the same
+  // isolated module registry so the spy and the stub are the instances it uses.
+  let service;
+  let axios;
+
+  beforeEach(() => {
+    jest.isolateModules(() => {
+      axios = require("axios");
+      const isolatedCatalog = require("../src/services/catalogService");
+      const doc = structuredClone(catalogDoc);
+      for (const field of RETIRED) delete doc.services.eks.fields[field];
+      isolatedCatalog.getCatalog.mockResolvedValue({ doc, etag: '"fixture-retired"' });
+      service = jest.requireActual("../src/services/environmentService");
+    });
+    jest.spyOn(axios, "post").mockResolvedValue({ data: Buffer.from("zip") });
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("drops the retired service and fields before the payload is built", async () => {
+    await service.generateInfrastructure({
+      ...environment,
+      services: {
+        externalDns: { enabled: true, targetRoleArn: "arn:aws:iam::1:role/x" },
+        eks: { enabled: true, kubernetesVersion: "1.34", addonCorednsMostRecent: true },
+      },
+    });
+
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    expect(axios.post.mock.calls[0][1].data.services).toEqual({
+      eks: { enabled: true, kubernetesVersion: "1.34" },
+    });
   });
 });
