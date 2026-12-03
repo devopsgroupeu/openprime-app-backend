@@ -28,8 +28,10 @@ COPY package*.json ./
 # libcrypto3/libssl3: CVE-2026-124709 (OpenSSL), fixed in 3.5.9-r2, which the
 #   pinned base digest does not carry yet. Remove the upgrade once Dependabot
 #   bumps the digest to a rebuild that includes it.
+# busybox/busybox-binsh/ssl_client: CVE-2026-140044 (BusyBox), fixed in
+#   1.37.0-r32; same reason, remove with the digest bump.
 RUN apk add --no-cache git openssh \
- && apk upgrade --no-cache libcrypto3 libssl3
+ && apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh ssl_client
 
 # Install only production dependencies from the lock file (npm ci verifies the
 # integrity hashes in package-lock.json), then remove npm itself: nothing runs
