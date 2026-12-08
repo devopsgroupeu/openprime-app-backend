@@ -1,6 +1,16 @@
 const crypto = require("crypto");
 const { encryptCredentials, decryptCredentials } = require("./credentialCrypto");
 
+// git_repository.provider of a repository OpenPrime reaches through its
+// GitHub App (HTTPS push with an installation token, no stored key).
+const GITHUB_APP_PROVIDER = "github-app";
+const GITHUB_APP_SERVER_FIELDS = [
+  "repositoryId",
+  "argocdDeployKeyId",
+  "argocdKeyFingerprint",
+  "secretsSetAt",
+];
+
 /**
  * SSH key helpers used to show the user *which* deploy key is configured
  * without ever sending the key material back to the browser.
@@ -144,6 +154,13 @@ function decryptGitRepository(git) {
 function redactGitRepository(git) {
   if (!git || typeof git !== "object") return git;
 
+  if (git.provider === GITHUB_APP_PROVIDER) {
+    // No key material is ever stored for these; say whether the read-only Argo
+    // CD key has been registered instead.
+    const { sshKey: _sshKey, ...rest } = git;
+    return { ...rest, argocdKeyConfigured: Boolean(git.argocdDeployKeyId) };
+  }
+
   const { sshKey, ...rest } = git;
   return {
     ...rest,
@@ -164,6 +181,10 @@ function mergeGitRepository(stored, submitted) {
   if (submitted === undefined) return stored;
   if (submitted === null) return null;
 
+  if (submitted.provider === GITHUB_APP_PROVIDER) {
+    return mergeGithubAppRepository(stored, submitted);
+  }
+
   // sshKeyConfigured/sshKeyFingerprint are things the API *says*, not things it
   // stores. The UI posts the whole environment back on edit, so without this
   // they would round-trip into the JSONB column and become stale the moment the
@@ -175,7 +196,40 @@ function mergeGitRepository(stored, submitted) {
   return { ...clean, sshKey: stored?.sshKey ?? null };
 }
 
+/**
+ * A GitHub App repository as the client may set it: which installation,
+ * owner/name and branch. Everything else is set by the backend (the
+ * repository id, the Argo CD key, when the secrets were set) and survives an
+ * edit only while it still points at the same repository; pointing it at
+ * another one starts that repository's setup over.
+ */
+function mergeGithubAppRepository(stored, submitted) {
+  const clean = {
+    enabled: submitted.enabled !== false,
+    provider: GITHUB_APP_PROVIDER,
+    installationId: submitted.installationId,
+    owner: submitted.owner,
+    name: submitted.name,
+    branch: submitted.branch || "",
+    url: `git@github.com:${submitted.owner}/${submitted.name}.git`,
+  };
+  const sameRepository =
+    stored?.provider === GITHUB_APP_PROVIDER &&
+    stored.installationId === clean.installationId &&
+    String(stored.owner).toLowerCase() === String(clean.owner).toLowerCase() &&
+    String(stored.name).toLowerCase() === String(clean.name).toLowerCase();
+  if (!sameRepository) return clean;
+  const kept = {};
+  for (const field of GITHUB_APP_SERVER_FIELDS) {
+    if (stored[field] !== undefined) kept[field] = stored[field];
+  }
+  return { ...clean, ...kept };
+}
+
 module.exports = {
+  GITHUB_APP_PROVIDER,
+  GITHUB_APP_SERVER_FIELDS,
+  mergeGithubAppRepository,
   sshKeyFingerprint,
   hasKeyMaterial,
   encryptGitRepository,

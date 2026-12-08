@@ -14,6 +14,7 @@ const { randomUUID } = require("crypto");
 const { logger } = require("../utils/logger");
 const jobService = require("./jobService");
 const environmentService = require("./environmentService");
+const githubDeliveryService = require("./githubDeliveryService");
 const {
   jobsTotal,
   jobDurationSeconds,
@@ -64,6 +65,9 @@ function sleep(ms) {
  * (auth, missing repo, bad input) fail fast so we don't burn attempts.
  */
 function isRetryable(error) {
+  // Set by code that knows: a GitHub connection that needs the user, or a
+  // missing AWS key, never fixes itself.
+  if (error?.permanent) return false;
   const message = `${error?.message || ""} ${error?.code || ""}`;
   if (
     /permission denied|authentication failed|not authorized|repository not found|does not exist|host key verification|invalid/i.test(
@@ -119,7 +123,25 @@ async function executeJob(job) {
         downloadUrl,
         sizeBytes: zipBuffer.length,
       };
+    } else if (job.type === "push" && environment.git_repository?.provider === "github-app") {
+      // GitHub App repository: Argo CD key, pipeline secrets, HTTPS push.
+      const zipBuffer = await environmentService.generateInfrastructure(environment);
+      const delivery = await githubDeliveryService.deliver({
+        environmentId: environment.id,
+        userId: environment.user_id,
+        zipBuffer,
+      });
+      result = {
+        message: delivery.message,
+        commit: delivery.commit || null,
+        upToDate: delivery.upToDate || false,
+        argocdKeyAdded: delivery.argocdKeyAdded,
+        secretsSet: delivery.secretsSet,
+      };
     } else if (job.type === "push") {
+      logger.warn("Deprecated SSH push with a stored deploy key", {
+        environmentId: environment.id,
+      });
       const zipBuffer = await environmentService.generateInfrastructure(environment);
       // The payload snapshot's git_repository is redacted (the deploy key never
       // leaves the process), so fetch the decrypted repo config at execution

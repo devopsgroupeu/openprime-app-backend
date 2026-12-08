@@ -105,6 +105,41 @@ exports.validateEnvironment = [
       );
     }),
 
+  // A repository reached through the OpenPrime GitHub App: the client names
+  // the connection and owner/name; the URL is derived, and no key is sent.
+  body("gitRepository.provider")
+    .optional({ values: "falsy" })
+    .isIn(["github-app"])
+    .withMessage("Unknown git repository provider"),
+
+  body("gitRepository.installationId")
+    .if(body("gitRepository.provider").equals("github-app"))
+    .isUUID()
+    .withMessage("Pick a GitHub connection"),
+
+  // GitHub's rules for account and repository names.
+  body("gitRepository.owner")
+    .if(body("gitRepository.provider").equals("github-app"))
+    .matches(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/)
+    .withMessage("Repository owner is not a GitHub account name"),
+
+  body("gitRepository.name")
+    .if(body("gitRepository.provider").equals("github-app"))
+    .matches(/^[A-Za-z0-9._-]{1,100}$/)
+    .withMessage("Repository name is not valid on GitHub")
+    .not()
+    .isIn([".", ".."])
+    .withMessage("Repository name is not valid on GitHub"),
+
+  body("gitRepository.sshKey")
+    .if(body("gitRepository.provider").equals("github-app"))
+    .custom((value) => {
+      if (typeof value === "string" && value.trim()) {
+        throw new Error("A GitHub App repository takes no deploy key");
+      }
+      return true;
+    }),
+
   body("gitRepository.url")
     .optional({ values: "falsy" })
     .custom((value) => {

@@ -11,7 +11,8 @@ const { simpleGit } = require("simple-git");
 const { validateGitRepositoryUrl, checkRepositoryAddress } = require("../validators/gitUrl");
 const { PINNED_KNOWN_HOSTS } = require("../config/pinnedHostKeys");
 const { parseGenerationFailure, generationError } = require("../utils/generationErrors");
-const { mergeGitRepository } = require("../utils/sshKey");
+const { mergeGitRepository, GITHUB_APP_PROVIDER } = require("../utils/sshKey");
+const { maskTokens } = require("../utils/redact");
 const { validateServicesForGeneration } = require("../validators/serviceSchema");
 
 // Validate required environment variable
@@ -37,6 +38,59 @@ async function assertOwnCloudCredential(credentialId, userId) {
     error.status = 404;
     throw error;
   }
+}
+
+/**
+ * A GitHub App repository as submitted, checked against the caller's own
+ * connection and resolved on GitHub. The repository id is stored, so the
+ * per-repository push lock and token scoping survive a rename; it is looked
+ * up only when the environment points at a new repository.
+ */
+async function resolveGithubRepository(submitted, stored, userId) {
+  const { isGithubAppEnabled } = require("../config/githubApp");
+  if (!isGithubAppEnabled()) {
+    const error = new Error("GitHub connection is not enabled on this OpenPrime installation");
+    error.status = 400;
+    throw error;
+  }
+  const merged = mergeGitRepository(stored, submitted);
+  const installationService = require("./githubInstallationService");
+  const installation = await installationService.getOwnInstallation(userId, merged.installationId);
+  if (merged.repositoryId) return merged;
+
+  const github = require("./githubAppService");
+  const { token } = await github.installationToken(installation.installation_id);
+  let repo;
+  try {
+    ({ data: repo } = await github.request({
+      token,
+      path: `/repos/${encodeURIComponent(merged.owner)}/${encodeURIComponent(merged.name)}`,
+      operation: "repos",
+    }));
+  } catch (error) {
+    if (error.githubStatus === 404) {
+      const notFound = new Error(
+        `OpenPrime cannot reach ${merged.owner}/${merged.name}. Give the OpenPrime GitHub App access to it on GitHub.`,
+      );
+      notFound.status = 400;
+      throw notFound;
+    }
+    throw error;
+  }
+  return {
+    ...merged,
+    owner: repo.owner.login,
+    name: repo.name,
+    url: `git@github.com:${repo.owner.login}/${repo.name}.git`,
+    repositoryId: repo.id,
+  };
+}
+
+async function gitRepositoryFor(submitted, stored, userId) {
+  if (submitted?.provider === GITHUB_APP_PROVIDER) {
+    return resolveGithubRepository(submitted, stored, userId);
+  }
+  return mergeGitRepository(stored, submitted);
 }
 
 // The generated tree is copied over the clone, so an entry under .git/ would
@@ -68,7 +122,7 @@ class EnvironmentService {
         status: "pending",
         services: data.services || {},
         terraform_backend: data.terraformBackend || null,
-        git_repository: data.gitRepository || null,
+        git_repository: (await gitRepositoryFor(data.gitRepository, null, data.user_id)) || null,
         user_id: data.user_id || null,
         cloud_credential_id: data.cloudCredentialId || null,
       };
@@ -195,12 +249,30 @@ class EnvironmentService {
           data.terraformBackend !== undefined
             ? data.terraformBackend
             : environment.terraform_backend,
-        git_repository: mergeGitRepository(environment.git_repository, data.gitRepository),
+        git_repository: await gitRepositoryFor(
+          data.gitRepository,
+          environment.git_repository,
+          userId,
+        ),
         cloud_credential_id:
           data.cloudCredentialId !== undefined
             ? data.cloudCredentialId
             : environment.cloud_credential_id,
       };
+
+      // A run on another repository is not this environment's deployment.
+      if (
+        environment.git_repository?.repositoryId &&
+        updateData.git_repository?.repositoryId !== environment.git_repository.repositoryId
+      ) {
+        Object.assign(updateData, {
+          last_deploy_run_id: null,
+          last_deploy_action: null,
+          last_deploy_at: null,
+          last_deploy_status: null,
+          last_deploy_conclusion: null,
+        });
+      }
 
       await environment.update(updateData);
       logger.info("Environment updated", { environmentId: environment.id, userId });
@@ -319,10 +391,21 @@ class EnvironmentService {
     }
   }
 
+  /**
+   * Clone the repository, lay the generated tree over it, commit and push.
+   *
+   * Two transports: SSH with the stored deploy key (legacy environments), or,
+   * with `options.https = { token }`, HTTPS with a GitHub App installation
+   * token. The token is handed to git through the throwaway HOME's
+   * .gitconfig as an Authorization header, never in the URL or the argv: a
+   * URL lands in .git/config, error messages and logs, and argv is visible to
+   * every process on the node.
+   */
   async pushInfrastructure(zipBuffer, git_repository, options = {}) {
     // Per-command timeout so a hung clone/commit/push cannot block the worker
     // forever (the job deadline is the outer bound). Default 60s per command.
     const timeoutMs = options.timeoutMs || 60000;
+    const https = options.https || null;
 
     // Create temporary dir
     logger.info("Creating temp directories");
@@ -333,15 +416,27 @@ class EnvironmentService {
     const knownHostsFile = path.join(tempDir, "known_hosts");
 
     try {
-      // Git config - key
-      // git key refactor
-      const sshKey = git_repository.sshKey.replace(/\\n/g, "\n").trim() + "\n";
-      await fs.promises.writeFile(keyDir, sshKey, { mode: 0o600 });
-      // github.com and gitlab.com are checked against their published keys
-      // from the first connection on; see GIT_SSH_COMMAND below (OP-258).
-      await fs.promises.writeFile(knownHostsFile, `${PINNED_KNOWN_HOSTS.join("\n")}\n`, {
-        mode: 0o600,
-      });
+      if (https) {
+        if (!/^https:\/\//.test(git_repository.url)) {
+          throw new Error("An HTTPS push needs an https:// repository URL");
+        }
+        const origin = new URL(git_repository.url).origin;
+        const basic = Buffer.from(`x-access-token:${https.token}`).toString("base64");
+        await fs.promises.writeFile(
+          path.join(tempDir, ".gitconfig"),
+          `[http "${origin}/"]\n\textraheader = AUTHORIZATION: basic ${basic}\n`,
+          { mode: 0o600 },
+        );
+      } else {
+        // Git config - key
+        const sshKey = git_repository.sshKey.replace(/\\n/g, "\n").trim() + "\n";
+        await fs.promises.writeFile(keyDir, sshKey, { mode: 0o600 });
+        // github.com and gitlab.com are checked against their published keys
+        // from the first connection on; see GIT_SSH_COMMAND below (OP-258).
+        await fs.promises.writeFile(knownHostsFile, `${PINNED_KNOWN_HOSTS.join("\n")}\n`, {
+          mode: 0o600,
+        });
+      }
 
       // Validated again at the point of use, not only at the API boundary: an
       // environment stored before the validator existed still reaches this line.
@@ -379,16 +474,21 @@ class EnvironmentService {
         HOME: tempDir,
         // Never wait for a human: fail instead of prompting for credentials.
         GIT_TERMINAL_PROMPT: "0",
-        // accept-new refuses a host whose key differs from known_hosts, which
-        // starts with the pinned github.com and gitlab.com keys, and trusts any
-        // other host on first use, for the rest of this push only (the file
-        // dies with the temp dir). `no` would also accept a *changed* key,
-        // which is the shape of a man-in-the-middle.
-        GIT_SSH_COMMAND: `ssh -i ${keyDir} -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${knownHostsFile}`,
+        ...(https
+          ? {}
+          : {
+              // accept-new refuses a host whose key differs from known_hosts,
+              // which starts with the pinned github.com and gitlab.com keys,
+              // and trusts any other host on first use, for the rest of this
+              // push only (the file dies with the temp dir). `no` would also
+              // accept a *changed* key, which is the shape of a
+              // man-in-the-middle.
+              GIT_SSH_COMMAND: `ssh -i ${keyDir} -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${knownHostsFile}`,
+            }),
         // Defence in depth behind the validator: even if a URL slips through,
         // git itself will refuse any transport outside this list — including
         // file:// and bare local paths, which clone happily by default.
-        GIT_ALLOW_PROTOCOL: "https:ssh",
+        GIT_ALLOW_PROTOCOL: https ? "https" : "https:ssh",
       });
 
       // Land on the branch the user configured. Until now the clone's default
@@ -497,8 +597,10 @@ class EnvironmentService {
         commit,
       };
     } catch (error) {
-      logger.error("Failed to push to Git", { error: error.message });
-      throw new Error(`Failed to push to Git: ${error.message}`, { cause: error });
+      // git may echo what it was given; a token must not reach the job error.
+      const message = maskTokens(error.message);
+      logger.error("Failed to push to Git", { error: message });
+      throw new Error(`Failed to push to Git: ${message}`, { cause: error });
     } finally {
       // Cleanup
       await fs.promises.rm(tempDir, { recursive: true, force: true });
