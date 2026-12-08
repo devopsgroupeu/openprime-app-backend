@@ -89,6 +89,38 @@ hook-scoped copy (migration-secret.yaml) that exists before the release's own.
       key: {{ $key }}
 {{- end }}
 {{- end }}
+{{- include "openprime-app-backend.githubAppEnv" . }}
+{{- end }}
+
+{{/*
+The GitHub App (Connect GitHub, push, deploy). Its own secret rather than
+app.existingSecretKeys: those secretKeyRefs are not optional, so listing the
+App's keys there would break every install without an App.
+*/}}
+{{- define "openprime-app-backend.githubAppEnv" -}}
+{{- if .Values.githubApp.enabled }}
+{{- if not .Values.githubApp.existingSecret }}
+{{- fail "githubApp.enabled needs githubApp.existingSecret (GITHUB_APP_ID, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET, GITHUB_APP_PRIVATE_KEY)" }}
+{{- end }}
+{{- if not .Values.githubApp.slug }}
+{{- fail "githubApp.enabled needs githubApp.slug, the App's URL name" }}
+{{- end }}
+- name: GITHUB_APP_ENABLED
+  value: "true"
+- name: GITHUB_APP_SLUG
+  value: {{ .Values.githubApp.slug | quote }}
+- name: GITHUB_API_URL
+  value: {{ .Values.githubApp.apiUrl | quote }}
+- name: GITHUB_WEB_URL
+  value: {{ .Values.githubApp.webUrl | quote }}
+{{- range list "GITHUB_APP_ID" "GITHUB_APP_CLIENT_ID" "GITHUB_APP_CLIENT_SECRET" "GITHUB_APP_PRIVATE_KEY" }}
+- name: {{ . }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ $.Values.githubApp.existingSecret }}
+      key: {{ . }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{/*

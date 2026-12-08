@@ -209,6 +209,20 @@ app:
   # and BEDROCK_INFERENCE_PROFILE_ARN for the AI assistant.
   secrets: {}
 
+# GitHub App: "Connect GitHub", pushing over HTTPS, the pipeline secrets and
+# Deploy from OpenPrime. Off by default; the /api/github routes answer 404
+# then. The API and the worker both get these values (the worker pushes and
+# sets the secrets).
+githubApp:
+  enabled: false
+  # The App's URL name: https://github.com/apps/<slug>
+  slug: ""
+  apiUrl: "https://api.github.com"
+  webUrl: "https://github.com"
+  # Secret with GITHUB_APP_ID, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET and
+  # GITHUB_APP_PRIVATE_KEY (PEM), delivered by the argocd-apps repository.
+  existingSecret: ""
+
 # Dedicated single-instance job worker (generate/push). Runs as its own
 # Deployment (worker-deployment.yaml) with replicas: 1 so a rolling restart of
 # the API pods never requeues running jobs (which caused duplicate git pushes
@@ -315,7 +329,8 @@ networkPolicy:
             matchLabels:
               app.kubernetes.io/name: injecto
   # DNS, Injecto and StateCraft as well, or the app cannot reach anything once
-  # this is enabled; 22/443 for git push, STS and Bedrock. Mirrors production.
+  # this is enabled; 22/443 for git push, STS and Bedrock, 443 for the GitHub
+  # API. 22 is only for the legacy SSH push. Mirrors production.
   egress:
     - to:
         - podSelector:
