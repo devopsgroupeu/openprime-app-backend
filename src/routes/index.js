@@ -8,6 +8,7 @@ const aiRoutes = require("./ai");
 const cloudCredentialsRoutes = require("./cloudCredentials");
 const jobRoutes = require("./jobs");
 const catalogRoutes = require("./catalog");
+const githubRoutes = require("./github");
 
 // Mount path -> router. Exported so the HTTP metrics can create every route's
 // series at startup (createRouteSeries in src/middleware/httpMetrics.js); a
@@ -20,6 +21,7 @@ const mounts = {
   "/cloud-credentials": cloudCredentialsRoutes,
   "/jobs": jobRoutes,
   "/catalog": catalogRoutes,
+  "/github": githubRoutes,
 };
 
 for (const [path, mounted] of Object.entries(mounts)) {

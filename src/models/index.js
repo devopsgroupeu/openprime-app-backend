@@ -6,6 +6,7 @@ const Environment = require("./Environment");
 const User = require("./User");
 const CloudCredential = require("./CloudCredential");
 const Job = require("./Job");
+const GithubInstallation = require("./GithubInstallation");
 
 // Define associations
 User.hasMany(Environment, {
@@ -58,6 +59,16 @@ Job.belongsTo(Environment, {
   as: "environment",
 });
 
+User.hasMany(GithubInstallation, {
+  foreignKey: "user_id",
+  as: "githubInstallations",
+});
+
+GithubInstallation.belongsTo(User, {
+  foreignKey: "user_id",
+  as: "user",
+});
+
 // Export models and database connection
 module.exports = {
   sequelize,
@@ -65,4 +76,5 @@ module.exports = {
   User,
   CloudCredential,
   Job,
+  GithubInstallation,
 };
