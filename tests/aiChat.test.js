@@ -432,3 +432,44 @@ describe("POST /api/ai/chat — client disconnect", () => {
     }
   });
 });
+
+describe("POST /api/ai/chat — the inference settings", () => {
+  const ask = () => chat({ messages: [{ type: "user", content: "Set up EKS" }] });
+
+  it("asks for no reasoning and leaves room for a whole answer", async () => {
+    await ask();
+
+    expect(lastInput().inferenceConfig).toEqual({ maxTokens: 1500 });
+    expect(lastInput().additionalModelRequestFields).toEqual({ thinking: { type: "disabled" } });
+  });
+
+  it("uses the same settings for the non-streaming fallback", async () => {
+    mockSend
+      .mockRejectedValueOnce(new Error("stream broke"))
+      .mockResolvedValueOnce({ output: { message: { content: [{ text: "Use 1.35." }] } } });
+
+    const res = await ask();
+
+    expect(res.text).toContain("Use 1.35.");
+    expect(lastInput().inferenceConfig).toEqual({ maxTokens: 1500 });
+    expect(lastInput().additionalModelRequestFields).toEqual({ thinking: { type: "disabled" } });
+  });
+
+  it("logs the stop reason of an answer without text", async () => {
+    mockSend.mockImplementationOnce(() =>
+      Promise.resolve({
+        stream: (async function* () {
+          yield { contentBlockDelta: { delta: { reasoningContent: { text: "" } } } };
+          yield { messageStop: { stopReason: "max_tokens" } };
+        })(),
+      }),
+    );
+
+    await ask();
+
+    expect(console.warn).toHaveBeenCalledWith(
+      "Bedrock answered with no text, stop reason:",
+      "max_tokens",
+    );
+  });
+});
