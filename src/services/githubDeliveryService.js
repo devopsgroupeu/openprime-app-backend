@@ -69,8 +69,12 @@ async function loadGithubContext(environmentId, userId) {
   return { environment, git, installation };
 }
 
-/** The repository's Argo CD key is there, or a new one is registered. */
-async function ensureArgocdKey(token, git, { force = false } = {}) {
+/**
+ * The repository's Argo CD key is there, or a new one is registered.
+ * `remember` stores a new key's id at once: a failure before its secret is
+ * set must not leave a key on GitHub that the next try does not know about.
+ */
+async function ensureArgocdKey(token, git, { force = false, remember } = {}) {
   const base = repoPath(git);
   if (git.argocdDeployKeyId && !force) {
     const { status } = await github.request({
@@ -99,6 +103,9 @@ async function ensureArgocdKey(token, git, { force = false } = {}) {
     body: { title: "OpenPrime Argo CD (read-only)", key: pair.publicKey, read_only: true },
     operation: "keys",
   });
+  // No secretsSetAt until the secrets are set: the next try replaces this
+  // key (its private half is gone) instead of keeping it.
+  await remember({ argocdDeployKeyId: key.id, argocdKeyFingerprint: pair.fingerprint });
   await pipelineSecrets.setSecrets(token, git.owner, git.name, {
     [pipelineSecrets.ARGOCD_KEY_SECRET]: pair.privateKey,
   });
@@ -138,7 +145,11 @@ async function deliver({ environmentId, userId, zipBuffer, force = false }) {
     permissions: DELIVERY_PERMISSIONS,
   });
 
-  const key = await ensureArgocdKey(token, git, { force });
+  const remember = async (keyFields) => {
+    const { secretsSetAt: _unset, ...rest } = environment.git_repository;
+    await environment.update({ git_repository: { ...rest, ...keyFields } });
+  };
+  const key = await ensureArgocdKey(token, git, { force, remember });
   const secretsSet = await pipelineSecrets.setSecrets(token, git.owner, git.name, awsSecrets);
   if (key) secretsSet.unshift(pipelineSecrets.ARGOCD_KEY_SECRET);
 

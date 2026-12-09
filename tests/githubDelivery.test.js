@@ -314,6 +314,68 @@ describe("deliver", () => {
     expect(env.git_repository.argocdDeployKeyId).toBe(78);
   });
 
+  // Found in review 2026-12-09: the new key's id was stored only after every
+  // secret was set. A failure in between left the key on GitHub, unknown to
+  // OpenPrime, and the retry added another next to it.
+  it("replaces, on the retry, a key added by a push that failed afterwards", async () => {
+    setup();
+    req.mockImplementation((call) =>
+      call.method === "PUT" && call.path.endsWith("/AWS_ACCESS_KEY_ID")
+        ? Promise.reject(new github.GithubApiError("GitHub secrets: down", { status: 502 }))
+        : fakeRequest(
+            {
+              "POST /repos/acme/infra/keys": { status: 201, data: { id: 77 } },
+              "GET /repos/acme/infra/actions/secrets/public-key": {
+                data: {
+                  key_id: "kid",
+                  key: sodium.to_base64(keyPair.publicKey, sodium.base64_variants.ORIGINAL),
+                },
+              },
+              "PUT /repos/acme/infra/actions/secrets/TF_VAR_GIT_REPO_SSH_KEY": { status: 201 },
+            },
+            github.GithubApiError,
+          )(call),
+    );
+    await expect(
+      githubDeliveryService.deliver({ environmentId: "env-1", userId: "user-1", zipBuffer: zip() }),
+    ).rejects.toMatchObject({ status: 502 });
+    expect(env.git_repository.argocdDeployKeyId).toBe(77);
+    expect(env.git_repository).not.toHaveProperty("secretsSetAt");
+
+    const calls = [];
+    req.mockImplementation((call) => {
+      calls.push(call);
+      return fakeRequest(
+        {
+          "GET /repos/acme/infra/keys/77": { status: 200, data: { id: 77 } },
+          "DELETE /repos/acme/infra/keys/77": { status: 204 },
+          "POST /repos/acme/infra/keys": { status: 201, data: { id: 78 } },
+          "GET /repos/acme/infra/actions/secrets/public-key": {
+            data: {
+              key_id: "kid",
+              key: sodium.to_base64(keyPair.publicKey, sodium.base64_variants.ORIGINAL),
+            },
+          },
+          "PUT /repos/acme/infra/actions/secrets/TF_VAR_GIT_REPO_SSH_KEY": { status: 201 },
+          "PUT /repos/acme/infra/actions/secrets/AWS_ACCESS_KEY_ID": { status: 201 },
+          "PUT /repos/acme/infra/actions/secrets/AWS_SECRET_ACCESS_KEY": { status: 201 },
+          "DELETE /repos/acme/infra/actions/secrets/AWS_SESSION_TOKEN": { status: 204 },
+        },
+        github.GithubApiError,
+      )(call);
+    });
+    await githubDeliveryService.deliver({
+      environmentId: "env-1",
+      userId: "user-1",
+      zipBuffer: zip(),
+    });
+    expect(calls.some((c) => c.method === "DELETE" && c.path.endsWith("/keys/77"))).toBe(true);
+    expect(env.git_repository).toMatchObject({
+      argocdDeployKeyId: 78,
+      secretsSetAt: expect.any(String),
+    });
+  });
+
   it("fails for good, before touching GitHub, without an AWS key", async () => {
     setup({ credentials: null });
     const error = await githubDeliveryService
