@@ -3,11 +3,26 @@
 // answers 404 while no App is configured (GITHUB_APP_ID), so an install without
 // an App behaves as if the feature did not exist.
 const express = require("express");
+const rateLimit = require("express-rate-limit");
 const { param, body, validationResult } = require("express-validator");
 const router = express.Router();
 const githubController = require("../controllers/githubController");
 const { authenticateToken } = require("../middleware/auth");
 const { isGithubAppEnabled } = require("../config/githubApp");
+
+// Every route but /status calls GitHub with the App's or the user's token:
+// a bucket of their own, besides the general API limiter, so one client
+// cannot spend the App's GitHub rate limit for everyone. The wizard asks a
+// handful of times per environment.
+router.use(
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 300,
+    standardHeaders: "draft-6",
+    legacyHeaders: false,
+    message: { error: "Too many GitHub requests, please try again later." },
+  }),
+);
 
 function requireEnabled(req, res, next) {
   if (!isGithubAppEnabled()) {

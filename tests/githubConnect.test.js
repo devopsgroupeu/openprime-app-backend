@@ -48,6 +48,15 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+// Found by CodeQL on the PR (js/missing-rate-limiting): every route calls
+// GitHub, so the router has its own bucket besides the general API limiter.
+describe("the GitHub routes' rate limit", () => {
+  it("counts every request in a bucket of its own", async () => {
+    const res = await request(app).get("/api/github/status").expect(200);
+    expect(res.headers["ratelimit-policy"]).toBe("300;w=900");
+  });
+});
+
 describe("GET /api/github/status", () => {
   it("says whether the feature is on", async () => {
     await request(app).get("/api/github/status").expect(200, { enabled: true });
