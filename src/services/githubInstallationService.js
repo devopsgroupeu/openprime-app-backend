@@ -61,41 +61,21 @@ function installUrl(userId) {
 }
 
 /**
- * The browser comes back from GitHub with a code and an installation id. The
- * installation id is only trusted once GitHub lists it among the installations
- * this person's token can see; otherwise anyone could attach someone else's
- * installation by editing the callback URL.
+ * Connect starts on GitHub's sign-in page rather than the install page: an
+ * account that already has the App installed is sent from the install page to
+ * the App's settings and never comes back with a code.
  */
-async function connect(userId, { code, installationId, state, setupAction }) {
-  const { stateSecret } = getGithubAppConfig();
-  if (!verifyState(state, userId, stateSecret)) {
-    throw httpError(400, "The GitHub sign-in expired or was started by someone else. Try again.");
-  }
-  if (setupAction === "request") {
-    // An organization member asked an owner to install the App; nothing to
-    // store until an owner approves it.
-    return { pending: true, account: null };
-  }
-  if (!code) throw httpError(400, "GitHub did not send an authorization code. Try again.");
+function authorizeUrl(userId) {
+  const { clientId, webUrl, stateSecret } = getGithubAppConfig();
+  const state = createState(userId, stateSecret);
+  return {
+    url: `${webUrl}/login/oauth/authorize?client_id=${encodeURIComponent(clientId)}&state=${encodeURIComponent(state)}`,
+    state,
+  };
+}
 
-  const tokens = await github.exchangeCode(code);
-  const { data: me } = await github.request({
-    token: tokens.token,
-    path: "/user",
-    operation: "user",
-  });
-  const installations = await github.paginate({
-    token: tokens.token,
-    path: "/user/installations",
-    operation: "user",
-    pick: (data) => data.installations || [],
-  });
-  const wanted = Number(installationId);
-  const installation = installations.find((item) => item.id === wanted);
-  if (!installation) {
-    throw httpError(403, "This GitHub installation is not available to your GitHub account.");
-  }
-
+/** Store (or refresh) one installation for this user, with the user's tokens. */
+async function saveInstallation(userId, installation, me, tokens) {
   const values = {
     user_id: userId,
     installation_id: installation.id,
@@ -121,6 +101,59 @@ async function connect(userId, { code, installationId, state, setupAction }) {
     installationId: installation.id,
     accountType: values.account_type,
   });
+  return row;
+}
+
+/**
+ * The browser comes back from GitHub with a code, and with an installation id
+ * when it comes from the install page. That id is only trusted once GitHub
+ * lists it among the installations this person's token can see; otherwise
+ * anyone could attach someone else's installation by editing the callback URL.
+ * Without an id (back from the sign-in page) every installation of the App the
+ * token sees is stored, or, if there is none, the install page is next.
+ */
+async function connect(userId, { code, installationId, state, setupAction }) {
+  const { stateSecret } = getGithubAppConfig();
+  if (!verifyState(state, userId, stateSecret)) {
+    throw httpError(400, "The GitHub sign-in expired or was started by someone else. Try again.");
+  }
+  if (setupAction === "request") {
+    // An organization member asked an owner to install the App; nothing to
+    // store until an owner approves it.
+    return { pending: true, account: null };
+  }
+  if (!code) throw httpError(400, "GitHub did not send an authorization code. Try again.");
+
+  const tokens = await github.exchangeCode(code);
+  const { data: me } = await github.request({
+    token: tokens.token,
+    path: "/user",
+    operation: "user",
+  });
+  const installations = await github.paginate({
+    token: tokens.token,
+    path: "/user/installations",
+    operation: "user",
+    pick: (data) => data.installations || [],
+  });
+  if (!installationId) {
+    if (installations.length === 0) {
+      return { needsInstall: true, installUrl: installUrl(userId).url };
+    }
+    const rows = [];
+    for (const installation of installations) {
+      rows.push(await saveInstallation(userId, installation, me, tokens));
+    }
+    const serialized = rows.map(serializeInstallation);
+    return { installations: serialized, installation: serialized[0] };
+  }
+
+  const wanted = Number(installationId);
+  const installation = installations.find((item) => item.id === wanted);
+  if (!installation) {
+    throw httpError(403, "This GitHub installation is not available to your GitHub account.");
+  }
+  const row = await saveInstallation(userId, installation, me, tokens);
   return { installation: serializeInstallation(row) };
 }
 
@@ -247,6 +280,7 @@ async function createRepository(userId, id, { name }) {
 }
 
 module.exports = {
+  authorizeUrl,
   installUrl,
   connect,
   getOwnInstallation,

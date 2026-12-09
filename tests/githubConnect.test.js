@@ -71,6 +71,73 @@ describe("GET /api/github/install-url", () => {
   });
 });
 
+describe("GET /api/github/authorize-url", () => {
+  // Connect starts here: GitHub's sign-in page works whether or not the App is
+  // installed already, while the install page sends an installed account to
+  // its settings and never comes back with a code.
+  it("points at GitHub's authorization page for the App, with a state for this user", async () => {
+    const res = await request(app).get("/api/github/authorize-url").expect(200);
+    expect(res.body.url).toBe(
+      `https://github.test/login/oauth/authorize?client_id=Iv1.testclient&state=${encodeURIComponent(res.body.state)}`,
+    );
+    expect(res.body.url).not.toMatch(/redirect_uri/);
+  });
+
+  it("is hidden while no App is configured", async () => {
+    restore();
+    await request(app).get("/api/github/authorize-url").expect(404);
+  });
+});
+
+describe("POST /api/github/connect without an installation id", () => {
+  const body = (overrides = {}) => ({
+    code: "the-code",
+    state: createState(USER_ID, SECRET),
+    ...overrides,
+  });
+
+  it("stores every installation the person's token sees", async () => {
+    github.paginate.mockResolvedValue([
+      { id: 1001, account: { login: "acme", type: "Organization", id: 77 } },
+      { id: 1002, account: { login: "octo", type: "User", id: 555 } },
+    ]);
+    const rows = [];
+    GithubInstallation.create = jest.fn(async (values) => {
+      const row = { id: `row-${values.installation_id}`, ...values };
+      rows.push(row);
+      return row;
+    });
+
+    const res = await request(app).post("/api/github/connect").send(body()).expect(201);
+
+    expect(rows.map((row) => row.installation_id)).toEqual([1001, 1002]);
+    expect(rows.every((row) => row.user_id === USER_ID)).toBe(true);
+    expect(res.body.installations.map((item) => item.accountLogin)).toEqual(["acme", "octo"]);
+    expect(res.body.installation).toMatchObject({ installationId: 1001 });
+    expect(JSON.stringify(res.body)).not.toMatch(/ghu_|ghr_/);
+  });
+
+  it("sends the person to install the App when it is installed nowhere", async () => {
+    github.paginate.mockResolvedValue([]);
+
+    const res = await request(app).post("/api/github/connect").send(body()).expect(200);
+
+    expect(res.body.needsInstall).toBe(true);
+    expect(res.body.installUrl).toMatch(
+      /^https:\/\/github\.test\/apps\/openprime-test\/installations\/new\?state=/,
+    );
+    expect(GithubInstallation.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses a state issued to another user", async () => {
+    await request(app)
+      .post("/api/github/connect")
+      .send(body({ state: createState(2, SECRET) }))
+      .expect(400);
+    expect(github.exchangeCode).not.toHaveBeenCalled();
+  });
+});
+
 describe("POST /api/github/connect", () => {
   const body = (overrides = {}) => ({
     code: "the-code",

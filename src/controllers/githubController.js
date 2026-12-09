@@ -23,6 +23,15 @@ exports.getInstallUrl = async (req, res, next) => {
   }
 };
 
+exports.getAuthorizeUrl = async (req, res, next) => {
+  try {
+    const user = await currentUser(req);
+    res.json(installationService.authorizeUrl(user.id));
+  } catch (error) {
+    next(error);
+  }
+};
+
 exports.connect = async (req, res, next) => {
   try {
     const user = await currentUser(req);
@@ -33,7 +42,10 @@ exports.connect = async (req, res, next) => {
       state,
       setupAction,
     });
-    res.status(result.pending ? 202 : 201).json(result);
+    // 202: an owner still has to approve; 200: nothing installed yet, the
+    // install page is next; 201: stored.
+    const status = result.pending ? 202 : result.needsInstall ? 200 : 201;
+    res.status(status).json(result);
   } catch (error) {
     req.log.error("GitHub connect failed", { error: error.message });
     next(error);

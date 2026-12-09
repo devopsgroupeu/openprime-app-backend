@@ -28,6 +28,8 @@ router.get("/status", authenticateToken, githubController.getStatus);
 
 router.get("/install-url", authenticateToken, requireEnabled, githubController.getInstallUrl);
 
+router.get("/authorize-url", authenticateToken, requireEnabled, githubController.getAuthorizeUrl);
+
 router.post(
   "/connect",
   authenticateToken,
@@ -74,7 +76,8 @@ router.post(
 router.statusCodes = {
   "GET /status": [200],
   "GET /install-url": [200, 404],
-  "POST /connect": [201, 202, 400, 403, 404, 409, 502, 503],
+  "GET /authorize-url": [200, 404],
+  "POST /connect": [200, 201, 202, 400, 403, 404, 409, 502, 503],
   "GET /installations": [200, 404, 502, 503],
   "DELETE /installations/:id": [200, 400, 404],
   "GET /installations/:id/repositories": [200, 400, 404, 409, 502, 503],
