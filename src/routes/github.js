@@ -1,6 +1,6 @@
 // src/routes/github.js
 // Connecting GitHub through the OpenPrime GitHub App. Everything but /status
-// answers 404 while GITHUB_APP_ENABLED is not "true", so an install without
+// answers 404 while no App is configured (GITHUB_APP_ID), so an install without
 // an App behaves as if the feature did not exist.
 const express = require("express");
 const { param, body, validationResult } = require("express-validator");

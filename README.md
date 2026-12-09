@@ -133,7 +133,7 @@ was unreachable.
 
 ### GitHub
 
-Connecting GitHub through the OpenPrime GitHub App. Off unless `GITHUB_APP_ENABLED=true`; then every route but `/status` answers `404`.
+Connecting GitHub through the OpenPrime GitHub App. On once an App is configured (`GITHUB_APP_ID` set); without one every route but `/status` answers `404`.
 
 - `GET /api/github/status` - `{ enabled }`
 - `GET /api/github/install-url` - `{ url, state }`: the App's install page, with a `state` bound to the caller (HMAC, 10 minutes)
@@ -147,13 +147,12 @@ Tokens. Installation tokens (1 hour) are minted per call from the App's JWT and 
 
 Configuration (`chart`: `githubApp.*`):
 
-| Variable                                                                                      | Notes                                                                                         |
-| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `GITHUB_APP_ENABLED`                                                                          | `"true"` to turn the feature on                                                               |
-| `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` | From the App's settings; a secret (`githubApp.existingSecret`). The PEM may have `\n` escapes |
-| `GITHUB_APP_SLUG`                                                                             | The App's URL name                                                                            |
-| `GITHUB_API_URL`, `GITHUB_WEB_URL`                                                            | Default `https://api.github.com`, `https://github.com`                                        |
-| `GITHUB_OAUTH_STATE_SECRET`                                                                   | Optional; defaults to `CREDENTIALS_ENCRYPTION_KEY`                                            |
+| Variable                                                                                      | Notes                                                                                                                                   |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` | From the App's settings; a secret (`githubApp.existingSecret`). The PEM may have `\n` escapes. `GITHUB_APP_ID` set turns the feature on |
+| `GITHUB_APP_SLUG`                                                                             | The App's URL name                                                                                                                      |
+| `GITHUB_API_URL`, `GITHUB_WEB_URL`                                                            | Default `https://api.github.com`, `https://github.com`                                                                                  |
+| `GITHUB_OAUTH_STATE_SECRET`                                                                   | Optional; defaults to `CREDENTIALS_ENCRYPTION_KEY`                                                                                      |
 
 The App needs these repository permissions: Administration, Contents, Workflows, Secrets, Actions and Issues (write), Metadata (read); "Request user authorization (OAuth) during installation" and expiring user tokens on; no webhook.
 

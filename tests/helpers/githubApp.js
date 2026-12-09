@@ -8,7 +8,6 @@ const APP_PRIVATE_KEY = privateKey.export({ type: "pkcs1", format: "pem" });
 const APP_PUBLIC_KEY = publicKey.export({ type: "spki", format: "pem" });
 
 const GITHUB_ENV = {
-  GITHUB_APP_ENABLED: "true",
   GITHUB_APP_ID: "4242",
   GITHUB_APP_SLUG: "openprime-test",
   GITHUB_APP_CLIENT_ID: "Iv1.testclient",

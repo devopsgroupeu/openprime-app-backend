@@ -1,13 +1,13 @@
 // src/config/githubApp.js
 // GitHub App settings. Read per call, not at module load, so tests can switch
 // the feature on and off, and a backend without an App still starts: the
-// routes answer 404 until GITHUB_APP_ENABLED is "true".
+// feature is on once an App is configured (GITHUB_APP_ID), no separate flag.
 
 const DEFAULT_API_URL = "https://api.github.com";
 const DEFAULT_WEB_URL = "https://github.com";
 
 function isGithubAppEnabled() {
-  return process.env.GITHUB_APP_ENABLED === "true";
+  return Boolean(process.env.GITHUB_APP_ID?.trim());
 }
 
 // The PEM may arrive with escaped newlines from a secret store, like the SSH

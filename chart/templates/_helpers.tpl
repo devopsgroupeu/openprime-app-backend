@@ -105,8 +105,6 @@ App's keys there would break every install without an App.
 {{- if not .Values.githubApp.slug }}
 {{- fail "githubApp.enabled needs githubApp.slug, the App's URL name" }}
 {{- end }}
-- name: GITHUB_APP_ENABLED
-  value: "true"
 - name: GITHUB_APP_SLUG
   value: {{ .Values.githubApp.slug | quote }}
 - name: GITHUB_API_URL
