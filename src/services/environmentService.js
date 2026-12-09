@@ -42,7 +42,7 @@ async function assertOwnCloudCredential(credentialId, userId) {
 
 /**
  * A GitHub App repository as submitted, checked against the caller's own
- * connection and resolved on GitHub. The repository id is stored, so the
+ * connection and resolved on GitHub with the caller's own GitHub token. The repository id is stored, so the
  * per-repository push lock and token scoping survive a rename; it is looked
  * up only when the environment points at a new repository.
  */
@@ -56,10 +56,15 @@ async function resolveGithubRepository(submitted, stored, userId) {
   const merged = mergeGitRepository(stored, submitted);
   const installationService = require("./githubInstallationService");
   const installation = await installationService.getOwnInstallation(userId, merged.installationId);
+  const github = require("./githubAppService");
+  if (installation.revoked_at) throw github.reconnectError();
   if (merged.repositoryId) return merged;
 
-  const github = require("./githubAppService");
-  const { token } = await github.installationToken(installation.installation_id);
+  // The person's own token, not the installation's: it reaches only what
+  // both they and the App may use. An installation on "all repositories" of
+  // an organization would otherwise give any member who sees one of its
+  // repositories every other one.
+  const token = await github.userToken(installation);
   let repo;
   try {
     ({ data: repo } = await github.request({
@@ -70,7 +75,7 @@ async function resolveGithubRepository(submitted, stored, userId) {
   } catch (error) {
     if (error.githubStatus === 404) {
       const notFound = new Error(
-        `OpenPrime cannot reach ${merged.owner}/${merged.name}. Give the OpenPrime GitHub App access to it on GitHub.`,
+        `OpenPrime cannot reach ${merged.owner}/${merged.name}. Check that you can open it on GitHub and that the OpenPrime GitHub App has access to it.`,
       );
       notFound.status = 400;
       throw notFound;

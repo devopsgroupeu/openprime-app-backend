@@ -112,9 +112,48 @@ describe("createEnvironment with a GitHub App repository", () => {
         error.status = 404;
         throw error;
       }
-      return { id, installation_id: 1001 };
+      return { id, installation_id: 1001, revoked_at: revokedAt };
     });
     jest.spyOn(github, "installationToken").mockResolvedValue({ token: "ghs_t", permissions: {} });
+    jest.spyOn(github, "userToken").mockResolvedValue("ghu_person");
+  });
+  let revokedAt = null;
+  afterEach(() => {
+    revokedAt = null;
+  });
+
+  // Found in review 2026-12-09: the repository was looked up with the
+  // installation token, which reaches every repository of an installation
+  // on "all repositories". A member who could see one repository of the
+  // organization could bind, push to and deploy from any other. The person's
+  // own token reaches only what both they and the App may use.
+  it("looks the repository up with the person's own token", async () => {
+    const req = fakeRequest(
+      { "GET /repos/acme/infra": { data: { id: 321, name: "infra", owner: { login: "acme" } } } },
+      github.GithubApiError,
+    );
+    jest.spyOn(github, "request").mockImplementation(req);
+    await environmentService.createEnvironment({
+      name: "prod",
+      user_id: "user-1",
+      gitRepository: submitted(),
+    });
+    expect(req.calls.map((call) => call.token)).toEqual(["ghu_person"]);
+    expect(github.installationToken).not.toHaveBeenCalled();
+  });
+
+  it("asks to reconnect a revoked connection instead of binding it", async () => {
+    revokedAt = new Date();
+    const req = jest.fn();
+    jest.spyOn(github, "request").mockImplementation(req);
+    await expect(
+      environmentService.createEnvironment({
+        name: "prod",
+        user_id: "user-1",
+        gitRepository: submitted(),
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "GITHUB_RECONNECT_REQUIRED" });
+    expect(req).not.toHaveBeenCalled();
   });
 
   it("stores the repository GitHub resolved, with its id", async () => {
@@ -154,7 +193,7 @@ describe("createEnvironment with a GitHub App repository", () => {
     expect(Environment.create).not.toHaveBeenCalled();
   });
 
-  it("explains a repository the App cannot reach", async () => {
+  it("explains a repository the person or the App cannot reach", async () => {
     jest
       .spyOn(github, "request")
       .mockImplementation(
@@ -166,7 +205,10 @@ describe("createEnvironment with a GitHub App repository", () => {
         user_id: "user-1",
         gitRepository: submitted(),
       }),
-    ).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/Give the OpenPrime/) });
+    ).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringMatching(/Check that you can open it on GitHub/),
+    });
   });
 
   it("is refused while the feature is off", async () => {
