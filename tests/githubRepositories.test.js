@@ -1,7 +1,7 @@
 // tests/githubRepositories.test.js
 // Listing and creating repositories through a connection: the user token is
-// used for both account types, and a new repository is added to an
-// installation limited to selected repositories.
+// used for both account types. GitHub gives the installation a repository
+// the App created itself, also one limited to selected repositories.
 const { enableGithubApp, fakeRequest } = require("./helpers/githubApp");
 const { GithubInstallation } = require("../src/models");
 const github = require("../src/services/githubAppService");
@@ -50,12 +50,13 @@ afterEach(() => {
 });
 
 describe("createRepository", () => {
-  it("creates a private, empty repository in a personal account and adds it to the installation", async () => {
+  // Reported 2026-12-09: the repository was created, then adding it to the
+  // installation answered 403 "Resource not accessible by integration" (that
+  // endpoint takes a classic personal access token only), so the user saw an
+  // error for a repository that existed and that the App could already use.
+  it("creates a private, empty repository in a personal account with one call", async () => {
     const req = fakeRequest(
-      {
-        "POST /user/repos": { status: 201, data: newRepo },
-        "PUT /user/installations/1001/repositories/321": { status: 204 },
-      },
+      { "POST /user/repos": { status: 201, data: newRepo } },
       github.GithubApiError,
     );
     jest.spyOn(github, "request").mockImplementation(req);
@@ -75,7 +76,7 @@ describe("createRepository", () => {
       token: "ghu_user",
       body: { name: "infra", private: true, auto_init: false },
     });
-    expect(req.calls[1].token).toBe("ghu_user");
+    expect(req.calls).toHaveLength(1);
   });
 
   it("creates in the organization for an organization installation", async () => {

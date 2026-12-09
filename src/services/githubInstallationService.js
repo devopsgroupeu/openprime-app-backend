@@ -228,7 +228,7 @@ async function listRepositories(userId, id) {
 /**
  * Create an empty private repository in the installation's account. The user
  * token is used for both account types: an installation token cannot create a
- * repository in a personal account.
+ * repository in a personal account. One call: see below.
  */
 async function createRepository(userId, id, { name }) {
   if (typeof name !== "string" || !REPO_NAME_RE.test(name) || name === "." || name === "..") {
@@ -265,16 +265,10 @@ async function createRepository(userId, id, { name }) {
     throw error;
   }
 
-  // An installation limited to selected repositories does not always gain a
-  // repository the App created. Adding it is idempotent, so always done.
-  if (row.repository_selection === "selected") {
-    await github.request({
-      token,
-      method: "PUT",
-      path: `/user/installations/${row.installation_id}/repositories/${repo.id}`,
-      operation: "repos",
-    });
-  }
+  // Nothing to add to the installation: GitHub gives it the repository the
+  // App created, also when it is limited to selected repositories. Adding it
+  // by hand takes a classic personal access token; with the App's token it
+  // answers 403 "Resource not accessible by integration".
   logger.info("GitHub repository created", { userId, repositoryId: repo.id });
   return { repository: serializeRepository(repo) };
 }
