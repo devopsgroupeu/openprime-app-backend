@@ -10,10 +10,19 @@ function isGithubAppEnabled() {
   return Boolean(process.env.GITHUB_APP_ID?.trim());
 }
 
-// The PEM may arrive with escaped newlines from a secret store, like the SSH
-// deploy key did.
+// The PEM may arrive from a secret store with escaped line breaks, or pasted
+// as one line with them gone or turned into spaces. A PEM without its line
+// breaks is not a key to jsonwebtoken, so the body is wrapped again at 64.
+const PEM = /^(-----BEGIN [A-Z ]+-----)([\s\S]*?)(-----END [A-Z ]+-----)$/;
+
 function normalisePem(value) {
-  return value ? value.replace(/\\n/g, "\n").trim() + "\n" : "";
+  if (!value) return "";
+  const pem = value.replace(/\\n/g, "\n").trim();
+  const match = PEM.exec(pem);
+  if (!match) return `${pem}\n`;
+  const [, begin, body, end] = match;
+  const lines = body.replace(/\s+/g, "").match(/.{1,64}/g) || [];
+  return `${[begin, ...lines, end].join("\n")}\n`;
 }
 
 /**

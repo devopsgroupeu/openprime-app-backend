@@ -59,4 +59,4 @@ function fakeRequest(routes, GithubApiError) {
   return fn;
 }
 
-module.exports = { enableGithubApp, fakeRequest, APP_PUBLIC_KEY, GITHUB_ENV };
+module.exports = { enableGithubApp, fakeRequest, APP_PRIVATE_KEY, APP_PUBLIC_KEY, GITHUB_ENV };

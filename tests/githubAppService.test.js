@@ -4,7 +4,7 @@
 jest.mock("axios");
 const axios = require("axios");
 const jwt = require("jsonwebtoken");
-const { enableGithubApp, APP_PUBLIC_KEY } = require("./helpers/githubApp");
+const { enableGithubApp, APP_PRIVATE_KEY, APP_PUBLIC_KEY } = require("./helpers/githubApp");
 const github = require("../src/services/githubAppService");
 const { encryptCredentials, decryptCredentials } = require("../src/utils/credentialCrypto");
 
@@ -41,6 +41,19 @@ describe("appJwt", () => {
     expect(claims.iss).toBe("4242");
     expect(claims.exp - claims.iat).toBeLessThanOrEqual(600);
     expect(claims.iat).toBeLessThan(Date.now() / 1000);
+  });
+
+  // Reported 2026-12-09: the key pasted into a secret store as one line (its
+  // line breaks gone) failed every GitHub call with "secretOrPrivateKey must be
+  // an asymmetric key when using RS256".
+  it.each([
+    ["without line breaks", (pem) => pem.replace(/\n/g, "")],
+    ["with spaces for line breaks", (pem) => pem.trim().replace(/\n/g, " ")],
+    ["with escaped line breaks", (pem) => pem.replace(/\n/g, "\\n")],
+  ])("signs with a key stored %s", (_, flatten) => {
+    process.env.GITHUB_APP_PRIVATE_KEY = flatten(APP_PRIVATE_KEY);
+    const token = github.appJwt();
+    expect(jwt.verify(token, APP_PUBLIC_KEY, { algorithms: ["RS256"] }).iss).toBe("4242");
   });
 });
 
