@@ -1,6 +1,7 @@
 // src/services/githubInstallationService.js
 // Connecting GitHub: the install redirect, the callback, the user's
 // installations and their repositories.
+const { Op } = require("sequelize");
 const { GithubInstallation } = require("../models");
 const { logger } = require("../utils/logger");
 const { getGithubAppConfig } = require("../config/githubApp");
@@ -206,7 +207,18 @@ async function listInstallations(userId) {
 async function removeInstallation(userId, id) {
   const row = await getOwnInstallation(userId, id);
   const url = settingsUrl(row);
-  await github.revokeUserToken(decryptCredentials(row.user_token));
+  // The other connections of the same GitHub sign-in hold the same token:
+  // revoke it with the last of them only.
+  const sharing = row.github_user_id
+    ? await GithubInstallation.count({
+        where: {
+          user_id: userId,
+          github_user_id: row.github_user_id,
+          id: { [Op.ne]: row.id },
+        },
+      })
+    : 0;
+  if (sharing === 0) await github.revokeUserToken(decryptCredentials(row.user_token));
   await row.destroy();
   logger.info("GitHub installation disconnected", { userId, installationId: row.installation_id });
   return { settingsUrl: url };

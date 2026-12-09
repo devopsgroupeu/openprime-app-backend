@@ -106,6 +106,20 @@ describe("request error mapping", () => {
     ).rejects.toMatchObject({ status: 400, githubStatus: 422, permanent: true });
   });
 
+  // Found in review 2026-12-09: GitHub's 401 (a token revoked on GitHub)
+  // went to the browser as OpenPrime's own 401, which signs the user out of
+  // OpenPrime. It asks to connect GitHub again instead.
+  it("turns GitHub's 401 into a reconnect, never a 401 of OpenPrime", async () => {
+    axios.mockRejectedValue({ response: { status: 401, data: { message: "Bad credentials" } } });
+    await expect(
+      github.request({ token: "t", path: "/x", operation: "repos" }),
+    ).rejects.toMatchObject({
+      status: 409,
+      publicCode: "GITHUB_RECONNECT_REQUIRED",
+      githubStatus: 401,
+    });
+  });
+
   it("turns an exhausted rate limit into a retryable 503", async () => {
     axios.mockRejectedValue({
       response: {
@@ -184,6 +198,52 @@ describe("userToken", () => {
 
     await expect(github.userToken(row)).resolves.toBe("ghu_refreshedelsewhere0000000000");
     expect(row.update).not.toHaveBeenCalled();
+  });
+
+  // Found in review 2026-12-09: one sign-in stores the same token pair on
+  // every installation it lists (a personal account and an organization).
+  // Refresh tokens are single use: the first row to refresh spent the pair
+  // the others still held, and they were marked revoked a day later.
+  it("stores a refreshed pair on every connection of the same GitHub sign-in", async () => {
+    const { GithubInstallation } = require("../src/models");
+    const shared = jest.spyOn(GithubInstallation, "update").mockResolvedValue([2]);
+    const row = installationRow({
+      user_id: "user-1",
+      github_user_id: 77,
+      user_token_expires_at: new Date(Date.now() - 1000),
+    });
+    axios.post.mockResolvedValue({
+      data: {
+        access_token: "ghu_newusertoken0000000000000000",
+        expires_in: 28800,
+        refresh_token: "ghr_newrefresh000000000000000000",
+        refresh_token_expires_in: 15811200,
+      },
+    });
+
+    await expect(github.userToken(row)).resolves.toBe("ghu_newusertoken0000000000000000");
+    const [columns, options] = shared.mock.calls[0];
+    expect(decryptCredentials(columns.refresh_token)).toBe("ghr_newrefresh000000000000000000");
+    expect(options).toEqual({ where: { user_id: "user-1", github_user_id: 77 } });
+  });
+
+  it("refreshes once when two connections of the same sign-in ask together", async () => {
+    const { GithubInstallation } = require("../src/models");
+    jest.spyOn(GithubInstallation, "update").mockResolvedValue([2]);
+    const expired = { user_id: "user-1", github_user_id: 77, user_token_expires_at: new Date(0) };
+    const personal = installationRow({ ...expired, id: "row-personal" });
+    const organization = installationRow({ ...expired, id: "row-org" });
+    axios.post.mockResolvedValue({
+      data: {
+        access_token: "ghu_newusertoken0000000000000000",
+        expires_in: 28800,
+        refresh_token: "ghr_newrefresh000000000000000000",
+        refresh_token_expires_in: 15811200,
+      },
+    });
+
+    await Promise.all([github.userToken(personal), github.userToken(organization)]);
+    expect(axios.post).toHaveBeenCalledTimes(1);
   });
 
   it("asks to reconnect when there is no refresh token", async () => {

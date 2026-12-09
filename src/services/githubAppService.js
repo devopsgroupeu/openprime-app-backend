@@ -96,6 +96,13 @@ function mapError(error, operation) {
     (error.response.headers?.["x-ratelimit-remaining"] === "0" || /rate limit/i.test(detail));
   if (rateLimited) return new GithubApiError(message, { status: 503, githubStatus: 503 });
   if (githubStatus >= 500) return new GithubApiError(message, { status: 502, githubStatus });
+  // A token GitHub no longer accepts (revoked there, or an App key that does
+  // not match). Never OpenPrime's own 401, which signs the user out.
+  if (githubStatus === 401) {
+    const reconnect = reconnectError();
+    reconnect.githubStatus = 401;
+    return reconnect;
+  }
   if (githubStatus === 422) {
     return new GithubApiError(message, { status: 400, githubStatus, permanent: true });
   }
@@ -286,14 +293,28 @@ async function userToken(installation) {
   const refreshToken = decryptCredentials(installation.refresh_token);
   if (!refreshToken) throw reconnectError();
 
-  if (!refreshing.has(installation.id)) {
+  // One sign-in stores its token pair on every installation it listed (a
+  // personal account and an organization), and a refresh token is single
+  // use: those rows refresh together, once, and all keep the new pair.
+  const signIn =
+    installation.user_id && installation.github_user_id
+      ? { user_id: installation.user_id, github_user_id: installation.github_user_id }
+      : null;
+  const key = signIn ? `${signIn.user_id}:${signIn.github_user_id}` : installation.id;
+
+  if (!refreshing.has(key)) {
     const run = (async () => {
       try {
         const tokens = await oauthTokenRequest({
           grant_type: "refresh_token",
           refresh_token: refreshToken,
         });
-        await installation.update(tokenColumns(tokens));
+        const columns = tokenColumns(tokens);
+        await installation.update(columns);
+        if (signIn) {
+          const { GithubInstallation } = require("../models");
+          await GithubInstallation.update(columns, { where: signIn });
+        }
         return tokens.token;
       } catch (error) {
         if (error.oauthError !== "bad_refresh_token") throw error;
@@ -306,10 +327,10 @@ async function userToken(installation) {
         await installation.update({ revoked_at: new Date() });
         throw reconnectError();
       }
-    })().finally(() => refreshing.delete(installation.id));
-    refreshing.set(installation.id, run);
+    })().finally(() => refreshing.delete(key));
+    refreshing.set(key, run);
   }
-  return refreshing.get(installation.id);
+  return refreshing.get(key);
 }
 
 /** Revoke a user access token on GitHub (best effort, on disconnect). */

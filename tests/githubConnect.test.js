@@ -258,4 +258,37 @@ describe("DELETE /api/github/installations/:id", () => {
   it("rejects an id that is not a UUID", async () => {
     await request(app).delete("/api/github/installations/1").expect(400);
   });
+
+  // Found in review 2026-12-09: the other connections of the same GitHub
+  // sign-in hold the same token; revoking it broke them too.
+  const connectedRow = () => ({
+    id: "11111111-1111-4111-8111-111111111111",
+    user_id: USER_ID,
+    installation_id: 1001,
+    account_login: "octo",
+    account_type: "User",
+    github_user_id: 77,
+    user_token: require("../src/utils/credentialCrypto").encryptCredentials("ghu_shared"),
+    destroy: jest.fn(),
+  });
+
+  it("keeps the token while another connection of the same sign-in uses it", async () => {
+    GithubInstallation.findOne = jest.fn().mockResolvedValue(connectedRow());
+    GithubInstallation.count = jest.fn().mockResolvedValue(1);
+    const revoke = jest.spyOn(github, "revokeUserToken").mockResolvedValue();
+    await request(app)
+      .delete("/api/github/installations/11111111-1111-4111-8111-111111111111")
+      .expect(200);
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it("revokes the token with the last connection of the sign-in", async () => {
+    GithubInstallation.findOne = jest.fn().mockResolvedValue(connectedRow());
+    GithubInstallation.count = jest.fn().mockResolvedValue(0);
+    const revoke = jest.spyOn(github, "revokeUserToken").mockResolvedValue();
+    await request(app)
+      .delete("/api/github/installations/11111111-1111-4111-8111-111111111111")
+      .expect(200);
+    expect(revoke).toHaveBeenCalledWith("ghu_shared");
+  });
 });
