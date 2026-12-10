@@ -148,22 +148,38 @@ describe("request error mapping", () => {
 });
 
 describe("userToken", () => {
+  const { sequelize, GithubInstallation } = require("../src/models");
+  const NEW_PAIR = {
+    access_token: "ghu_newusertoken0000000000000000",
+    expires_in: 28800,
+    refresh_token: "ghr_newrefresh000000000000000000",
+    refresh_token_expires_in: 15811200,
+  };
+  let stored;
+  // The rows as the locked read finds them.
+  const locked = (rows) => {
+    GithubInstallation.findAll = jest.fn().mockResolvedValue(rows);
+  };
+  beforeEach(() => {
+    stored = [];
+    sequelize.transaction = jest.fn(async (work) => work({ LOCK: { UPDATE: "UPDATE" } }));
+    GithubInstallation.update = jest.fn(async (values, options) => {
+      stored.push({ values, options });
+      return [1];
+    });
+  });
+
   it("returns the stored token while it is valid", async () => {
     const row = installationRow();
     await expect(github.userToken(row)).resolves.toBe("ghu_currentusertoken000000000000");
     expect(axios.post).not.toHaveBeenCalled();
+    expect(sequelize.transaction).not.toHaveBeenCalled();
   });
 
   it("refreshes a token about to expire and stores the new pair encrypted", async () => {
     const row = installationRow({ user_token_expires_at: new Date(Date.now() + 60 * 1000) });
-    axios.post.mockResolvedValue({
-      data: {
-        access_token: "ghu_newusertoken0000000000000000",
-        expires_in: 28800,
-        refresh_token: "ghr_newrefresh000000000000000000",
-        refresh_token_expires_in: 15811200,
-      },
-    });
+    locked([{ ...row }]);
+    axios.post.mockResolvedValue({ data: NEW_PAIR });
 
     await expect(github.userToken(row)).resolves.toBe("ghu_newusertoken0000000000000000");
     expect(axios.post.mock.calls[0][0]).toBe("https://github.test/login/oauth/access_token");
@@ -172,14 +188,71 @@ describe("userToken", () => {
       refresh_token: "ghr_refreshtoken00000000000000000",
       client_id: "Iv1.testclient",
     });
-    const stored = row.update.mock.calls[0][0];
-    expect(stored.user_token).not.toContain("ghu_");
-    expect(decryptCredentials(stored.user_token)).toBe("ghu_newusertoken0000000000000000");
-    expect(decryptCredentials(stored.refresh_token)).toBe("ghr_newrefresh000000000000000000");
+    const { values, options } = stored[0];
+    expect(values.user_token).not.toContain("ghu_");
+    expect(decryptCredentials(values.user_token)).toBe("ghu_newusertoken0000000000000000");
+    expect(decryptCredentials(values.refresh_token)).toBe("ghr_newrefresh000000000000000000");
+    expect(options.transaction).toBeDefined();
+    // The caller's row carries the new pair too.
+    expect(decryptCredentials(row.user_token)).toBe("ghu_newusertoken0000000000000000");
   });
 
-  it("marks the connection revoked when the refresh token is rejected", async () => {
+  // Found in review 2026-12-09: one sign-in stores the same token pair on
+  // every installation it lists. Refresh tokens are single use: the pair is
+  // refreshed under a lock on all of them, and all keep the new one.
+  it("locks and stores every connection of the same GitHub sign-in", async () => {
+    const row = installationRow({
+      user_id: "user-1",
+      github_user_id: 77,
+      user_token_expires_at: new Date(Date.now() - 1000),
+    });
+    locked([{ ...row }, { ...row, id: "inst-row-2" }]);
+    axios.post.mockResolvedValue({ data: NEW_PAIR });
+
+    await github.userToken(row);
+    expect(GithubInstallation.findAll).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { user_id: "user-1", github_user_id: 77 },
+        lock: "UPDATE",
+      }),
+    );
+    expect(stored[0].options.where).toEqual({ user_id: "user-1", github_user_id: 77 });
+  });
+
+  // Review of #103 (2026-12-10): two pods refreshing at once. The one that
+  // lost used to read the row before the winner's write landed, saw the
+  // expired token and marked the connection revoked. Under the lock it waits
+  // and finds the winner's pair.
+  it("uses the pair another pod stored while it waited for the lock", async () => {
     const row = installationRow({ user_token_expires_at: new Date(Date.now() - 1000) });
+    locked([
+      {
+        ...row,
+        user_token: encryptCredentials("ghu_refreshedelsewhere0000000000"),
+        user_token_expires_at: new Date(Date.now() + 60 * 60 * 1000),
+      },
+    ]);
+
+    await expect(github.userToken(row)).resolves.toBe("ghu_refreshedelsewhere0000000000");
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(row.update).not.toHaveBeenCalled();
+    expect(decryptCredentials(row.user_token)).toBe("ghu_refreshedelsewhere0000000000");
+  });
+
+  it("refreshes once when two connections of the same sign-in ask together", async () => {
+    const expired = { user_id: "user-1", github_user_id: 77, user_token_expires_at: new Date(0) };
+    const personal = installationRow({ ...expired, id: "row-personal" });
+    const organization = installationRow({ ...expired, id: "row-org" });
+    locked([{ ...personal }, { ...organization }]);
+    axios.post.mockResolvedValue({ data: NEW_PAIR });
+
+    await Promise.all([github.userToken(personal), github.userToken(organization)]);
+    expect(axios.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks the connection revoked when GitHub refuses the newest pair", async () => {
+    const row = installationRow({ user_token_expires_at: new Date(Date.now() - 1000) });
+    locked([{ ...row }]);
     axios.post.mockResolvedValue({ data: { error: "bad_refresh_token" } });
 
     await expect(github.userToken(row)).rejects.toMatchObject({
@@ -188,68 +261,11 @@ describe("userToken", () => {
     expect(row.update).toHaveBeenCalledWith({ revoked_at: expect.any(Date) });
   });
 
-  it("uses a token another pod refreshed meanwhile instead of giving up", async () => {
-    const row = installationRow({ user_token_expires_at: new Date(Date.now() - 1000) });
-    row.reload = jest.fn(async () => {
-      row.user_token = encryptCredentials("ghu_refreshedelsewhere0000000000");
-      row.user_token_expires_at = new Date(Date.now() + 60 * 60 * 1000);
-    });
-    axios.post.mockResolvedValue({ data: { error: "bad_refresh_token" } });
-
-    await expect(github.userToken(row)).resolves.toBe("ghu_refreshedelsewhere0000000000");
-    expect(row.update).not.toHaveBeenCalled();
-  });
-
-  // Found in review 2026-12-09: one sign-in stores the same token pair on
-  // every installation it lists (a personal account and an organization).
-  // Refresh tokens are single use: the first row to refresh spent the pair
-  // the others still held, and they were marked revoked a day later.
-  it("stores a refreshed pair on every connection of the same GitHub sign-in", async () => {
-    const { GithubInstallation } = require("../src/models");
-    const shared = jest.spyOn(GithubInstallation, "update").mockResolvedValue([2]);
-    const row = installationRow({
-      user_id: "user-1",
-      github_user_id: 77,
-      user_token_expires_at: new Date(Date.now() - 1000),
-    });
-    axios.post.mockResolvedValue({
-      data: {
-        access_token: "ghu_newusertoken0000000000000000",
-        expires_in: 28800,
-        refresh_token: "ghr_newrefresh000000000000000000",
-        refresh_token_expires_in: 15811200,
-      },
-    });
-
-    await expect(github.userToken(row)).resolves.toBe("ghu_newusertoken0000000000000000");
-    const [columns, options] = shared.mock.calls[0];
-    expect(decryptCredentials(columns.refresh_token)).toBe("ghr_newrefresh000000000000000000");
-    expect(options).toEqual({ where: { user_id: "user-1", github_user_id: 77 } });
-  });
-
-  it("refreshes once when two connections of the same sign-in ask together", async () => {
-    const { GithubInstallation } = require("../src/models");
-    jest.spyOn(GithubInstallation, "update").mockResolvedValue([2]);
-    const expired = { user_id: "user-1", github_user_id: 77, user_token_expires_at: new Date(0) };
-    const personal = installationRow({ ...expired, id: "row-personal" });
-    const organization = installationRow({ ...expired, id: "row-org" });
-    axios.post.mockResolvedValue({
-      data: {
-        access_token: "ghu_newusertoken0000000000000000",
-        expires_in: 28800,
-        refresh_token: "ghr_newrefresh000000000000000000",
-        refresh_token_expires_in: 15811200,
-      },
-    });
-
-    await Promise.all([github.userToken(personal), github.userToken(organization)]);
-    expect(axios.post).toHaveBeenCalledTimes(1);
-  });
-
   it("asks to reconnect when there is no refresh token", async () => {
     const row = installationRow({ user_token_expires_at: new Date(0), refresh_token: null });
     await expect(github.userToken(row)).rejects.toMatchObject({
       publicCode: "GITHUB_RECONNECT_REQUIRED",
     });
+    expect(sequelize.transaction).not.toHaveBeenCalled();
   });
 });

@@ -277,56 +277,87 @@ function tokenColumns(tokens) {
 
 const refreshing = new Map();
 
+const fresh = (row) => {
+  const token = decryptCredentials(row.user_token);
+  const expiresAt = row.user_token_expires_at
+    ? new Date(row.user_token_expires_at).getTime()
+    : null;
+  return token && (expiresAt === null || expiresAt - TOKEN_MARGIN_MS > Date.now()) ? token : null;
+};
+
+const TOKEN_FIELDS = [
+  "user_token",
+  "user_token_expires_at",
+  "refresh_token",
+  "refresh_token_expires_at",
+];
+
 /**
  * The installation row's user access token, refreshed when it is about to
- * expire. A refresh token is single-use, so a concurrent refresh on another
- * pod makes ours fail with bad_refresh_token: the row is read again before the
- * connection is given up as revoked.
+ * expire.
+ *
+ * One sign-in stores its token pair on every installation it listed (a
+ * personal account and an organization), and a refresh token is single use.
+ * So the refresh holds a row lock on all of that sign-in's rows (SELECT ...
+ * FOR UPDATE) and reads them again once it has it: a refresh by another pod
+ * (the API's replicas, the worker) finishes first, and this one then finds
+ * the new pair instead of spending the old one and giving the connection up
+ * as revoked. Within one process the same refresh is shared.
  */
 async function userToken(installation) {
-  const token = decryptCredentials(installation.user_token);
-  const expiresAt = installation.user_token_expires_at
-    ? new Date(installation.user_token_expires_at).getTime()
-    : null;
-  if (token && (expiresAt === null || expiresAt - TOKEN_MARGIN_MS > Date.now())) return token;
+  const current = fresh(installation);
+  if (current) return current;
+  if (!decryptCredentials(installation.refresh_token)) throw reconnectError();
 
-  const refreshToken = decryptCredentials(installation.refresh_token);
-  if (!refreshToken) throw reconnectError();
-
-  // One sign-in stores its token pair on every installation it listed (a
-  // personal account and an organization), and a refresh token is single
-  // use: those rows refresh together, once, and all keep the new pair.
   const signIn =
     installation.user_id && installation.github_user_id
       ? { user_id: installation.user_id, github_user_id: installation.github_user_id }
-      : null;
-  const key = signIn ? `${signIn.user_id}:${signIn.github_user_id}` : installation.id;
+      : { id: installation.id };
+  const key = signIn.id || `${signIn.user_id}:${signIn.github_user_id}`;
 
   if (!refreshing.has(key)) {
     const run = (async () => {
-      try {
-        const tokens = await oauthTokenRequest({
-          grant_type: "refresh_token",
-          refresh_token: refreshToken,
+      const { sequelize, GithubInstallation } = require("../models");
+      let revoked = false;
+      const token = await sequelize.transaction(async (transaction) => {
+        const rows = await GithubInstallation.findAll({
+          where: signIn,
+          order: [["id", "ASC"]],
+          lock: transaction.LOCK.UPDATE,
+          transaction,
         });
+        const row = rows.find((r) => r.id === installation.id) || rows[0];
+        if (!row) return null;
+        // Refreshed by someone else while this one waited for the lock.
+        const refreshed = fresh(row);
+        if (refreshed) {
+          for (const field of TOKEN_FIELDS) installation[field] = row[field];
+          return refreshed;
+        }
+        const refreshToken = decryptCredentials(row.refresh_token);
+        if (!refreshToken) return null;
+        let tokens;
+        try {
+          tokens = await oauthTokenRequest({
+            grant_type: "refresh_token",
+            refresh_token: refreshToken,
+          });
+        } catch (error) {
+          if (error.oauthError !== "bad_refresh_token") throw error;
+          revoked = true;
+          return null;
+        }
         const columns = tokenColumns(tokens);
-        await installation.update(columns);
-        if (signIn) {
-          const { GithubInstallation } = require("../models");
-          await GithubInstallation.update(columns, { where: signIn });
-        }
+        await GithubInstallation.update(columns, { where: signIn, transaction });
+        Object.assign(installation, columns);
         return tokens.token;
-      } catch (error) {
-        if (error.oauthError !== "bad_refresh_token") throw error;
-        if (typeof installation.reload === "function") {
-          await installation.reload();
-          const reloaded = decryptCredentials(installation.user_token);
-          const reloadedExpiry = new Date(installation.user_token_expires_at).getTime();
-          if (reloaded && reloadedExpiry - TOKEN_MARGIN_MS > Date.now()) return reloaded;
-        }
+      });
+      if (token) return token;
+      // GitHub refused the newest pair: the authorization is gone.
+      if (revoked) {
         await installation.update({ revoked_at: new Date() });
-        throw reconnectError();
       }
+      throw reconnectError();
     })().finally(() => refreshing.delete(key));
     refreshing.set(key, run);
   }
