@@ -86,6 +86,24 @@ describe("installationToken", () => {
     expect(axios).toHaveBeenCalledTimes(2);
   });
 
+  // Review of #103 (2026-12-10): one entry per installation, repository
+  // set and permission set, kept for the life of the pod.
+  it("drops expired tokens when it stores a new one", async () => {
+    axios.mockResolvedValueOnce({
+      status: 201,
+      data: { token: "ghs_old", expires_at: new Date(Date.now() + 1000).toISOString() },
+    });
+    await github.installationToken(99, { repositoryIds: [7] });
+    expect(github.tokenCacheSize()).toBe(1);
+
+    axios.mockResolvedValueOnce({
+      status: 201,
+      data: { token: "ghs_new", expires_at: inAnHour() },
+    });
+    await github.installationToken(99, { repositoryIds: [8] });
+    expect(github.tokenCacheSize()).toBe(1);
+  });
+
   it("asks the user to reconnect when the App was uninstalled", async () => {
     axios.mockRejectedValue({ response: { status: 404, data: { message: "Not Found" } } });
     await expect(github.installationToken(99)).rejects.toMatchObject({

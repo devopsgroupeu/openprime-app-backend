@@ -212,6 +212,11 @@ async function installationToken(installationId, { repositoryIds, permissions } 
     expiresAt: new Date(response.data.expires_at),
     permissions: response.data.permissions || {},
   };
+  // One entry per installation and scope: drop the ones that have expired,
+  // so the cache does not grow for the life of the pod.
+  for (const [cachedKey, entry] of tokenCache) {
+    if (entry.expiresAt.getTime() - TOKEN_MARGIN_MS <= Date.now()) tokenCache.delete(cachedKey);
+  }
   tokenCache.set(key, minted);
   return minted;
 }
@@ -219,6 +224,8 @@ async function installationToken(installationId, { repositoryIds, permissions } 
 function clearTokenCache() {
   tokenCache.clear();
 }
+
+const tokenCacheSize = () => tokenCache.size;
 
 const expiryFrom = (seconds, now = Date.now()) =>
   seconds ? new Date(now + Number(seconds) * 1000) : null;
@@ -388,6 +395,7 @@ module.exports = {
   appJwt,
   installationToken,
   clearTokenCache,
+  tokenCacheSize,
   exchangeCode,
   tokenColumns,
   userToken,
