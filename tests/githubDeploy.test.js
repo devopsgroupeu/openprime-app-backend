@@ -153,6 +153,20 @@ describe("POST /api/environments/:id/deploy", () => {
     });
   });
 
+  // Review of #103 (2026-12-10): dispatching with the installation token
+  // when the person's token was gone made the run's actor the App bot, so
+  // in second-approver mode the person could approve their own run.
+  it("asks to reconnect instead of starting the run as the App", async () => {
+    github.userToken.mockRejectedValue(github.reconnectError());
+    const res = await request(app)
+      .post("/api/environments/env-1/deploy")
+      .send({ action: "apply" })
+      .expect(409);
+    expect(res.body.code).toBe("GITHUB_RECONNECT_REQUIRED");
+    expect(req.calls.some((c) => c.path.endsWith("/dispatches"))).toBe(false);
+    expect(env.last_deploy_run_id).not.toBe(RUN_ID);
+  });
+
   it("finds the run when GitHub does not return it", async () => {
     routes["POST /repos/acme/infra/actions/workflows/terraform-deploy.yml/dispatches"] = {
       status: 204,
@@ -383,6 +397,17 @@ describe("GET /api/environments/:id/preflight", () => {
     );
     for (const check of Object.values(failed)) expect(check.fix).toEqual(expect.any(String));
     expect(failed.secrets.message).toMatch(/AWS_SECRET_ACCESS_KEY, TF_VAR_GIT_REPO_SSH_KEY/);
+  });
+
+  it("asks to reconnect before a deploy when the person's token is gone", async () => {
+    github.userToken.mockRejectedValue(github.reconnectError());
+    const res = await request(app)
+      .get("/api/environments/env-1/preflight?stage=deploy")
+      .expect(200);
+    expect(res.body).toMatchObject({
+      ok: false,
+      checks: [{ id: "github-connection", ok: false }],
+    });
   });
 
   it("reports a missing connection as a failed check", async () => {

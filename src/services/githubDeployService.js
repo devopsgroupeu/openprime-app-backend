@@ -119,6 +119,11 @@ async function deploy(
     throw httpError(400, "Type the environment's name to confirm destroying it");
   }
 
+  // The run is started as the person, never as the App: its actor is who
+  // second-approver mode keeps from approving (wait-for-approval.sh), and as
+  // the App bot anyone could approve their own run. Without the person's
+  // token this asks to reconnect GitHub.
+  const dispatchToken = await github.userToken(installation);
   const token = await repoToken(installation, git);
   if (environment.last_deploy_run_id && environment.last_deploy_status !== "completed" && !force) {
     const run = await fetchRun(token, git, environment.last_deploy_run_id).catch(() => null);
@@ -132,7 +137,6 @@ async function deploy(
   }
 
   const branch = await deliveryBranch(token, git);
-  const dispatchToken = (await userTokenOrNull(installation)) || token;
   const dispatchedAt = new Date();
   const inputs = { terraform_action: action };
   if (action === "destroy") inputs.skip_final_snapshot = Boolean(skipFinalSnapshot);
@@ -389,6 +393,8 @@ async function preflight(userId, environmentId, stage = "push") {
   let context;
   try {
     context = await loadGithubContext(environmentId, userId);
+    // A deploy is started with the person's own token (see deploy).
+    if (stage === "deploy") await github.userToken(context.installation);
     checks.push(check("github-connection", true, "GitHub is connected"));
   } catch (error) {
     if (error.status === 404) throw error;
