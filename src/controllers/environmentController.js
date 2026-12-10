@@ -205,8 +205,13 @@ exports.pushInfrastructure = async (req, res, next) => {
     // Check for Git URL and SSH. `environment` is redacted, so readiness is
     // read from the flag rather than from the key itself.
     const git_check = environment.git_repository;
-    if (!git_check?.url || !git_check?.sshKeyConfigured) {
+    const githubApp = git_check?.provider === "github-app";
+    if (githubApp ? !git_check.repositoryId : !git_check?.url || !git_check?.sshKeyConfigured) {
       return res.status(400).json({ error: "Git repository is not configured" });
+    }
+    // The GitHub App path (Argo CD key, secrets, HTTPS push) runs only as a job.
+    if (githubApp && req.get("X-Async-Jobs") !== "true") {
+      return res.status(400).json({ error: "Pushing to a GitHub App repository runs as a job" });
     }
 
     if (req.get("X-Async-Jobs") === "true") {

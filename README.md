@@ -97,6 +97,22 @@ A push connects over SSH with `StrictHostKeyChecking=accept-new` and a `known_ho
 - `POST /api/environments/:id/generate` - Start a generation job
 - `POST /api/environments/:id/push` - Push the generated repository to the customer's Git
 - `POST /api/environments/terraform-backend/create` - Create the S3 state backend via StateCraft
+- `GET /api/environments/:id/preflight?stage=push|deploy` - What would make a push or a deploy fail: `{ ok, checks: [{ id, ok, message, fix }] }` (GitHub App repositories)
+- `POST /api/environments/:id/deploy` - Start the generated pipeline on GitHub: `{ action: "plan" | "apply" | "destroy", skipFinalSnapshot?, confirm? }` (destroy needs `confirm` equal to the environment's name). `202 { runId, url }`; `409` with `code` `NOT_PUSHED` or `DEPLOY_IN_PROGRESS`
+- `GET /api/environments/:id/deployment` - The last run, read from GitHub (cached 10 s): status, jobs and the open approval request, or `{ deployment: null }`
+- `POST /api/environments/:id/deployment/approval` - `{ decision: "approve" | "reject", issueNumber }`, posted on the run's approval issue as the person
+
+A GitHub App environment sends `gitRepository: { provider: "github-app", installationId, owner, name, branch }`, where `installationId` is the id of one of the caller's GitHub connections (below). The backend checks the connection is the caller's and that the App can reach the repository, stores the repository id, and derives `url` (`git@github.com:<owner>/<name>.git`, the address Argo CD reads). The response adds `repositoryId`, `argocdKeyConfigured`, `argocdKeyFingerprint` and `secretsSetAt`; none of these can be set by the client, and no key is accepted.
+
+Its push job (`POST /:id/push` with `X-Async-Jobs: true`; the synchronous form is refused for these) does three things, in this order, with one installation token scoped to the repository:
+
+1. adds a read-only deploy key for Argo CD (ed25519, generated per environment) and writes its private half to the `TF_VAR_GIT_REPO_SSH_KEY` Actions secret. The private half is never stored; a key deleted on GitHub is replaced on the next push;
+2. sets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the environment's cloud credential (and `AWS_SESSION_TOKEN` when it has one, otherwise deletes it), sealed with the repository's public key;
+3. pushes over HTTPS. The token reaches git only through the push's throwaway `HOME/.gitconfig` as an `http.extraheader`, never in the URL, the argv or the environment, and `GIT_ALLOW_PROTOCOL` is `https`.
+
+Secrets come before the push because the push itself starts a pipeline run. The job result adds `argocdKeyAdded` and `secretsSet`.
+
+Environments with a stored SSH deploy key still push over SSH as described above. That path is deprecated (each push logs a warning) and is removed once no environment uses it.
 
 ### Jobs
 
@@ -114,6 +130,32 @@ The wizard is built from this document rather than from a hardcoded list. The
 `ETag` is the templates commit, so a client holding the current catalog gets a
 `304`; a `Warning: 110` header means it is being served from cache because Injecto
 was unreachable.
+
+### GitHub
+
+Connecting GitHub through the OpenPrime GitHub App. On once an App is configured (`GITHUB_APP_ID` set); without one every route but `/status` answers `404`.
+
+- `GET /api/github/status` - `{ enabled }`
+- `GET /api/github/install-url` - `{ url, state }`: the App's install page, with a `state` bound to the caller (HMAC, 10 minutes)
+- `GET /api/github/authorize-url` - `{ url, state }`: GitHub's sign-in page for the App, where Connect starts. It works whether or not the App is installed already; the install page sends an account that has it to the App's settings without a code
+- `POST /api/github/connect` - `{ code, installationId?, state, setupAction }` from the callback GitHub redirects the browser to. The state must be the caller's and unexpired; the code is exchanged for the person's user access token; and the installation is accepted only if GitHub lists it in that token's `/user/installations`, so an edited callback URL cannot attach someone else's installation. `201 { installation }`, or `202 { pending: true }` when an organization owner still has to approve the install. Without `installationId` (back from the sign-in page) every installation of the App the token sees is stored: `201 { installations, installation }`; with none, `200 { needsInstall: true, installUrl }` and the install page is next
+- `GET /api/github/installations` - `{ installations: [{ id, installationId, accountLogin, accountType, repositorySelection, githubUserLogin, revoked, settingsUrl }] }`, refreshed from GitHub
+- `DELETE /api/github/installations/:id` - Forget a connection (revokes the user token); uninstalling the App stays on GitHub (`settingsUrl`)
+- `GET /api/github/installations/:id/repositories` - `{ repositories: [{ id, owner, name, fullName, private, defaultBranch, empty }] }`
+- `POST /api/github/installations/:id/repositories` - `{ name }`: create an empty private repository in the connection's account. `409` when the name is taken. GitHub gives the installation the new repository itself, also one limited to selected repositories
+
+Tokens. Installation tokens (1 hour) are minted per call from the App's JWT and scoped down to the one repository and the permissions the call needs. The person's user access token (8 hours, refreshed with a 6-month refresh token) is stored AES-256-GCM encrypted on the connection and used only where GitHub or the pipeline needs the person: listing their installations, creating a repository (an installation token cannot create one in a personal account), dispatching the workflow (so the run's actor is the person) and approving. The pipeline's `wait-for-approval.sh` reads only comments by human accounts with write access, so an approval posted by the App's bot would be ignored. When the user token cannot be refreshed, or the App was uninstalled, the API answers `409` with `code: "GITHUB_RECONNECT_REQUIRED"`.
+
+Configuration (`chart`: `githubApp.*`):
+
+| Variable                                                                                      | Notes                                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` | From the App's settings; a secret (`githubApp.existingSecret`). The PEM may have `\n` escapes. `GITHUB_APP_ID` set turns the feature on                                          |
+| `GITHUB_APP_SLUG`                                                                             | The App's URL name                                                                                                                                                               |
+| `GITHUB_API_URL`, `GITHUB_WEB_URL`                                                            | Default `https://api.github.com`, `https://github.com`                                                                                                                           |
+| `GITHUB_OAUTH_STATE_SECRET`                                                                   | Optional; signs the OAuth state. Without it, a key is derived from `CREDENTIALS_ENCRYPTION_KEY` (HKDF). The chart reads it from `githubApp.existingSecret` when the key is there |
+
+The App needs these repository permissions: Administration, Contents, Workflows, Secrets, Actions and Issues (write), Metadata (read); "Request user authorization (OAuth) during installation" and expiring user tokens on; no webhook.
 
 ### Cloud credentials
 
@@ -146,10 +188,11 @@ The backend decides what reaches the model, whatever the client sends. Client `s
 
 > **These endpoints used to be documented and have never existed:** everything under
 > `/api/helm/*`, `/api/terraform/*`, `/api/deployments/*` and `/api/settings/*`, plus
-> `POST /api/environments/:id/deploy`, `GET /api/environments/:id/status` and
-> `GET /api/environments/:id/export`. `src/routes/` contains exactly `ai.js`,
-> `catalog.js`, `cloudCredentials.js`, `environments.js`, `jobs.js` and `users.js`.
-> Deploying is the customer's own generated pipeline's job, not this API's.
+> `GET /api/environments/:id/status` and `GET /api/environments/:id/export`.
+> `src/routes/` contains exactly `ai.js`, `catalog.js`, `cloudCredentials.js`,
+> `environments.js`, `github.js`, `jobs.js` and `users.js`. Deploying is the
+> customer's own generated pipeline's job; `POST /api/environments/:id/deploy`
+> only starts that pipeline on GitHub.
 
 ## Metrics
 
@@ -172,6 +215,8 @@ The backend decides what reaches the model, whatever the client sends. Client `s
 | `openprime_db_pool_connections`, `openprime_db_pool_max_connections`, `openprime_db_pool_pending_acquires` | Sequelize pool usage and saturation                                                    |
 | `openprime_bedrock_requests_total`, `openprime_bedrock_request_duration_seconds`                           | Bedrock calls by `operation` and `outcome` (`success`, `throttled`, `error`)           |
 | `openprime_bedrock_throttles_total`                                                                        | Every Bedrock `ThrottlingException`, including retried ones                            |
+| `openprime_github_requests_total`                                                                          | GitHub API calls by `operation` and `outcome` (`success`, `error`)                     |
+| `openprime_github_deploys_total`                                                                           | Pipeline runs dispatched on GitHub, by `action`                                        |
 
 Default Node.js process metrics (CPU, memory, event loop lag, GC) are included. The HTTP metric
 names and labels match Injecto and StateCraft, so one query works across all three services.
