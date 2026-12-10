@@ -118,6 +118,14 @@ App's keys there would break every install without an App.
       name: {{ $.Values.githubApp.existingSecret }}
       key: {{ . }}
 {{- end }}
+# Signs the OAuth state. Optional: without it the backend derives a key of its
+# own from CREDENTIALS_ENCRYPTION_KEY.
+- name: GITHUB_OAUTH_STATE_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.githubApp.existingSecret }}
+      key: GITHUB_OAUTH_STATE_SECRET
+      optional: true
 {{- end }}
 {{- end }}
 

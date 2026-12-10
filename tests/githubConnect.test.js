@@ -12,12 +12,15 @@ const { decryptCredentials } = require("../src/utils/credentialCrypto");
 
 // tests/setup.js: userService resolves every caller to user id 1.
 const USER_ID = 1;
-const SECRET = process.env.CREDENTIALS_ENCRYPTION_KEY;
+// The key the backend signs the state with (derived from the encryption key
+// when GITHUB_OAUTH_STATE_SECRET is not set).
+let SECRET;
 
 let restore;
 let created;
 beforeEach(() => {
   restore = enableGithubApp();
+  SECRET = require("../src/config/githubApp").getGithubAppConfig().stateSecret;
   created = null;
   jest.spyOn(github, "exchangeCode").mockResolvedValue({
     token: "ghu_usertoken000000000000000000000",
