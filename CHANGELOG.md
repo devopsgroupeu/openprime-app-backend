@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.8](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.7...v1.22.8) (2026-12-10)
+
+### 🏗️ Build System
+
+* **deps:** bump node ([#105](https://github.com/devopsgroupeu/openprime-app-backend/issues/105)) ([df01673](https://github.com/devopsgroupeu/openprime-app-backend/commit/df016737a5fba6fce3c876fa35aa4982fa84403e))
+
 ## [1.22.7](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.6...v1.22.7) (2026-12-10)
 
 ### 🏗️ Build System
