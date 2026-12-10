@@ -139,7 +139,9 @@ async function executeJob(job) {
         secretsSet: delivery.secretsSet,
       };
     } else if (job.type === "push") {
-      logger.warn("Deprecated SSH push with a stored deploy key", {
+      // The path for GitLab and other Git hosts, and for installs without a
+      // GitHub App.
+      logger.info("SSH push with a stored deploy key", {
         environmentId: environment.id,
       });
       const zipBuffer = await environmentService.generateInfrastructure(environment);
