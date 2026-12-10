@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.6](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.5...v1.22.6) (2026-12-10)
+
+### 🐛 Bug Fixes
+
+* **ai:** disable thinking and raise max tokens for aura chat ([#102](https://github.com/devopsgroupeu/openprime-app-backend/issues/102)) ([b8bf0ea](https://github.com/devopsgroupeu/openprime-app-backend/commit/b8bf0ea1d01a195eb610edb704e04d12989b06cf))
+
 ## [1.22.5](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.4...v1.22.5) (2026-12-03)
 
 ### 🐛 Bug Fixes
