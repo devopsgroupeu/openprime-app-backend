@@ -1,3 +1,4 @@
+const { Op } = require("sequelize");
 const { User } = require("../models");
 const { logger } = require("../utils/logger");
 
@@ -14,6 +15,7 @@ class UserService {
           last_name: userData.lastName,
           full_name: userData.fullName,
           last_login: new Date(),
+          last_seen_at: new Date(),
         },
       });
 
@@ -56,6 +58,35 @@ class UserService {
       logger.error("Failed to get user by Keycloak ID", { error: error.message, keycloakId });
       throw error;
     }
+  }
+
+  /**
+   * Record that the user made an authenticated request. The WHERE clause keeps
+   * it to one write per interval across all API pods, since each pod's own
+   * throttle (src/middleware/auth.js) only knows its own requests. `silent` leaves
+   * updated_at alone: being seen is not a change to the account. A user
+   * without a row yet updates nothing; the row is created with last_seen_at set.
+   *
+   * @param {string} keycloakId - the token's subject
+   * @param {number} intervalMs - skip the write if last_seen_at is newer than this
+   * @returns {Promise<boolean>} whether a row was written
+   */
+  async touchLastSeen(keycloakId, intervalMs) {
+    const now = new Date();
+    const [updated] = await User.update(
+      { last_seen_at: now },
+      {
+        where: {
+          keycloak_id: keycloakId,
+          [Op.or]: [
+            { last_seen_at: null },
+            { last_seen_at: { [Op.lt]: new Date(now.getTime() - intervalMs) } },
+          ],
+        },
+        silent: true,
+      },
+    );
+    return updated > 0;
   }
 
   async updateUserPreferences(userId, preferences) {

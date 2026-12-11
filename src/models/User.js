@@ -48,6 +48,12 @@ const User = sequelize.define(
       type: DataTypes.DATE,
       allowNull: true,
     },
+    last_seen_at: {
+      type: DataTypes.DATE,
+      allowNull: true,
+      defaultValue: null,
+      comment: "Last authenticated request, written at most once an hour (usage metrics)",
+    },
     is_active: {
       type: DataTypes.BOOLEAN,
       defaultValue: true,

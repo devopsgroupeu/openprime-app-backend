@@ -191,9 +191,54 @@ Prometheus scrapes the zeroed job series before a job that was waiting during a 
 The API does not wait: a request or Bedrock call in the seconds between the pod turning Ready and
 its first scrape can still be missed by `increase()`.
 
+### Usage metrics
+
+The `openprime_usage_*` metrics answer "how many people use OpenPrime". They come from the process
+that runs the job worker: the single worker pod in production, so each has one series. Internal
+accounts are emails at `devopsgroup.sk`, plus the addresses in `INTERNAL_USER_EMAILS`
+(comma-separated, case-insensitive). Subdomains (`x@mail.devopsgroup.sk`) are not internal.
+
+The gauges are counted in the database every `USAGE_METRICS_INTERVAL_MS` (default 5 minutes), not
+at scrape time, with internal accounts left out. A refresh is one read-only transaction on one pool
+connection, each query cut off after 30 s, and the next refresh starts only after the previous one
+has finished. A failed refresh keeps the previous values.
+
+| Metric                                                | What it measures                                                                                          |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `openprime_usage_registered_users`                    | Users with a `users` row, created the first time a person uses the app; deactivated users included        |
+| `openprime_usage_new_users{window="30d"}`             | Users whose row was created in the last 30 days                                                           |
+| `openprime_usage_active_users{window="7d"\|"30d"}`    | Users with an authenticated request in the window (`users.last_seen_at`)                                  |
+| `openprime_usage_environments{stage}`                 | Environments that exist now: `created` (all), `generated` / `pushed` (the last attempt succeeded)         |
+| `openprime_usage_funnel_users{step}`                  | People who reached each step: `signed_up` (= registered), `created_environment`, `generated`, `pushed`    |
+| `openprime_usage_signups_by_month{month}`             | Users registered per calendar month (UTC, `YYYY-MM`), every month since the first sign-up                 |
+| `openprime_usage_environments_by_provider{provider}`  | Environments that exist now, by cloud provider; all four providers, 0 when unused                         |
+| `openprime_usage_building_blocks{kind, name}`         | Environments that exist now with an enabled `service`, or `helm_chart` of an enabled service; top 25 each |
+| `openprime_usage_jobs_succeeded_total{type, account}` | Counter of generate/push jobs that succeeded, by the owner's `account` (`external`, `internal`)           |
+| `openprime_usage_last_refresh_timestamp_seconds`      | When the gauges were last refreshed; 0 until the first refresh                                            |
+
+What the counts leave out:
+
+- Environments and jobs whose owner row is gone count as external.
+- `generated` / `pushed` look at the environment's last attempt only: one that generated fine and
+  then failed a regenerate is not counted. The funnel reads them the same way, per person: someone
+  with at least one such environment.
+- Service and chart names come from the stored `environments.services`, which the catalog checks
+  only for AWS and only when Injecto answers. So a name becomes a label only if it matches
+  `^[A-Za-z][A-Za-z0-9_-]{0,63}$`, and only the 25 most used of each kind are exported. The monthly
+  and building-block series are replaced on each refresh, so a month or block that drops out does
+  not keep an old value.
+- The succeeded-jobs counter is incremented by the worker as each job succeeds, rather than counted
+  from the `jobs` table, because deleting an environment deletes its jobs. It counts async jobs
+  only: generate/push requests without the `X-Async-Jobs` header (frontends older than the job
+  model) run inline and are not counted here, nor in `openprime_jobs_total`.
+
+`users.last_seen_at` is written by the auth middleware at most once an hour per user: each API pod
+throttles its own writes, and the `UPDATE` skips a row seen within the hour, which holds the limit
+across pods. The write is not awaited and never fails a request.
+
 ### Grafana dashboards
 
-The OpenPrime dashboards (Overview, Backend API, Jobs & AI) are not part of this chart: they are
+The OpenPrime dashboards (Overview, Backend API, Jobs & AI, Usage) are not part of this chart: they are
 provisioned by the observability stack, as code in the argocd-apps repository
 (`dashboards/openprime`, deployed by the `openprime-dashboards` Application). They query the
 metrics listed above, so a change to a metric name or label needs a matching dashboard change there.

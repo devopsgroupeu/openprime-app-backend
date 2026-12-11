@@ -65,6 +65,31 @@ async function isDeactivated(keycloakId) {
   return deactivated;
 }
 
+// users.last_seen_at (the active-user counts of the usage metrics) is written
+// at most once an hour per user. This map is the per-pod throttle, so a busy
+// user costs one database write an hour rather than one per request; the
+// UPDATE's own condition (userService.touchLastSeen) holds the limit across
+// pods. The write never delays or fails the request: it is not awaited, and a
+// failure only clears the entry so the user's next request tries again.
+const LAST_SEEN_INTERVAL_MS = 60 * 60 * 1000;
+const LAST_SEEN_MAX_ENTRIES = 10000;
+const lastSeenWrites = new Map();
+
+function recordLastSeen(keycloakId, log) {
+  const now = Date.now();
+  const last = lastSeenWrites.get(keycloakId);
+  if (last !== undefined && now - last < LAST_SEEN_INTERVAL_MS) return;
+  if (lastSeenWrites.size >= LAST_SEEN_MAX_ENTRIES) lastSeenWrites.clear();
+  lastSeenWrites.set(keycloakId, now);
+
+  Promise.resolve()
+    .then(() => userService.touchLastSeen(keycloakId, LAST_SEEN_INTERVAL_MS))
+    .catch((err) => {
+      lastSeenWrites.delete(keycloakId);
+      log.warn("Recording last_seen_at failed", { error: err.message });
+    });
+}
+
 // Every authenticated route passes through authenticateToken, so this is where
 // the per-user budget is enforced (OP-262, D34): colleagues behind one NAT no
 // longer share a budget, and more IPs buy an account nothing. The per-IP limit
@@ -167,6 +192,7 @@ const authenticateToken = async (req, res, next) => {
     };
 
     log.debug("User authenticated", { userId: req.user.id, username: req.user.username });
+    recordLastSeen(decoded.sub, log);
     userLimiter(req, res, next);
   } catch (error) {
     const log = req.log || logger;

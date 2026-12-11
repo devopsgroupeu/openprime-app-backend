@@ -192,6 +192,13 @@ app:
     JOB_START_DELAY_MS: "45000"
     UPLOADS_DIR: "/app/uploads"
 
+    # Product usage gauges (openprime_usage_*), exported by the worker pod and
+    # counted in the database every USAGE_METRICS_INTERVAL_MS. Accounts at
+    # devopsgroup.sk are always left out as internal; INTERNAL_USER_EMAILS lists
+    # further addresses to leave out (comma-separated, case-insensitive).
+    USAGE_METRICS_INTERVAL_MS: "300000"
+    INTERNAL_USER_EMAILS: ""
+
   # Secrets (should be provided via external secret management)
   # Use existing secret instead of creating one from values
   existingSecret: ""

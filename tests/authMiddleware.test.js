@@ -244,3 +244,76 @@ describe("per-user limit (D34)", () => {
     expect(res.headers["x-ratelimit-limit"]).toBeUndefined();
   });
 });
+
+// users.last_seen_at feeds the active-user counts of the usage metrics. It is
+// written at most once an hour per user, and never at the request's expense.
+describe("last seen", () => {
+  const HOUR = 60 * 60 * 1000;
+  // The write is fired, not awaited: let it run before asserting.
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  it("records an authenticated request with the token's subject and the hour interval", async () => {
+    const { get, userService } = loadApp();
+
+    expect((await get(token({ sub: "alice" }))).status).toBe(200);
+    await settle();
+
+    expect(userService.touchLastSeen).toHaveBeenCalledTimes(1);
+    expect(userService.touchLastSeen).toHaveBeenCalledWith("alice", HOUR);
+  });
+
+  it("writes at most once an hour per user on this pod", async () => {
+    const { get, userService } = loadApp();
+
+    await get(token({ sub: "alice" }));
+    await get(token({ sub: "alice" }));
+    await get(token({ sub: "bob" }));
+    advanceClock(HOUR - 1000);
+    await get(token({ sub: "alice" }));
+    await settle();
+    expect(userService.touchLastSeen.mock.calls.map(([sub]) => sub)).toEqual(["alice", "bob"]);
+
+    advanceClock(HOUR + 1000);
+    await get(token({ sub: "alice" }));
+    await settle();
+    expect(userService.touchLastSeen.mock.calls.map(([sub]) => sub)).toEqual([
+      "alice",
+      "bob",
+      "alice",
+    ]);
+  });
+
+  it("does not fail or delay the request when the write fails, and retries on the next one", async () => {
+    const { get, userService } = loadApp();
+    userService.touchLastSeen.mockRejectedValueOnce(new Error("db down"));
+
+    expect((await get(token({ sub: "alice" }))).status).toBe(200);
+    await settle();
+    expect((await get(token({ sub: "alice" }))).status).toBe(200);
+    await settle();
+
+    expect(userService.touchLastSeen).toHaveBeenCalledTimes(2);
+  });
+
+  it("never makes the request wait for the write", async () => {
+    const { get, userService } = loadApp();
+    // A write that never finishes (a lock wait, a hung connection).
+    userService.touchLastSeen.mockReturnValue(new Promise(() => {}));
+
+    const res = await get(token({ sub: "alice" }));
+
+    expect(res.status).toBe(200);
+    expect(userService.touchLastSeen).toHaveBeenCalledTimes(1);
+  });
+
+  it("records nothing for a rejected token or a deactivated user", async () => {
+    const { get, userService } = loadApp();
+
+    await get(token({ key: forger, kid: keyA.kid }));
+    userService.getUserByKeycloakId.mockResolvedValue({ id: 1, is_active: false });
+    expect((await get(token({ sub: "deactivated-user" }))).status).toBe(403);
+    await settle();
+
+    expect(userService.touchLastSeen).not.toHaveBeenCalled();
+  });
+});

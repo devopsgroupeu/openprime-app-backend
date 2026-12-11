@@ -44,6 +44,8 @@
   "devDependencies": {
     "@commitlint/cli": "^20.5.3",
     "@commitlint/config-conventional": "^20.5.3",
+    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-socket": "^0.3.3",
     "@eslint/js": "^10.0.1",
     "@eslint/json": "^2.1.2",
     "@semantic-release/changelog": "^7.0.0",
