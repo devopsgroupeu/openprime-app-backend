@@ -19,6 +19,7 @@ const { logger } = require("./utils/logger");
 const { sequelize, initializeDatabase, closeConnection } = require("./config/database");
 const { startWorker, stopWorker } = require("./services/jobProcessor");
 const { startMetricsServer } = require("./utils/metrics");
+const { startUsageMetrics, stopUsageMetrics } = require("./services/usageMetrics");
 
 // Initialize database and start the worker
 async function startWorkerProcess() {
@@ -36,6 +37,11 @@ async function startWorkerProcess() {
     // server" rule above is about API traffic.
     startMetricsServer({ sequelize });
 
+    // Product usage gauges (src/services/usageMetrics.js). Counted here, in the
+    // single worker pod, so each gauge has one series rather than one per API
+    // replica.
+    startUsageMetrics({ sequelize });
+
     // Start the async job worker (generate/push). No HTTP server and no
     // migrations — this process exists to drain the DB-backed queue.
     startWorker();
@@ -46,6 +52,7 @@ async function startWorkerProcess() {
     // ordering (stopWorker before closeConnection).
     const shutdown = async (signal) => {
       logger.info(`${signal} received, shutting down gracefully`);
+      stopUsageMetrics();
       await stopWorker();
       await closeConnection();
       logger.info("Worker process terminated");
