@@ -87,6 +87,86 @@ const bedrockThrottlesTotal = new client.Counter({
   registers: [register],
 });
 
+// Product usage (src/services/usageMetrics.js). The gauges are counted in the
+// database on an interval (not at scrape time), internal accounts left out;
+// the jobs counter labels them instead. Exported only by the process that runs
+// the job worker, the single worker pod in production, so each has one series.
+const usageRegisteredUsers = new client.Gauge({
+  name: "openprime_usage_registered_users",
+  help: "Registered users, internal accounts excluded",
+  registers: [register],
+});
+// A gauge without labels starts at 0. Drop that sample: until the first count
+// the gauge should have no value, not claim zero registered users.
+usageRegisteredUsers.remove();
+
+const usageNewUsers = new client.Gauge({
+  name: "openprime_usage_new_users",
+  help: "Users registered within the window, internal accounts excluded",
+  labelNames: ["window"],
+  registers: [register],
+});
+
+const usageActiveUsers = new client.Gauge({
+  name: "openprime_usage_active_users",
+  help: "Users with an authenticated request within the window (last_seen_at), internal accounts excluded",
+  labelNames: ["window"],
+  registers: [register],
+});
+
+const usageEnvironments = new client.Gauge({
+  name: "openprime_usage_environments",
+  help: "Existing environments of non-internal users, by stage: created (all), generated / pushed (last generate / push succeeded)",
+  labelNames: ["stage"],
+  registers: [register],
+});
+
+// Sales/marketing views of the same data. The label sets of the two below
+// change between refreshes (a new month, a block that drops out of the top),
+// so each refresh replaces their series rather than adding to them.
+const usageFunnelUsers = new client.Gauge({
+  name: "openprime_usage_funnel_users",
+  help: "Users who reached each step at least once, internal accounts excluded: signed_up (all registered), created_environment, generated (an environment whose last generate succeeded), pushed (an environment whose last push succeeded)",
+  labelNames: ["step"],
+  registers: [register],
+});
+
+const usageSignupsByMonth = new client.Gauge({
+  name: "openprime_usage_signups_by_month",
+  help: "Users registered in each calendar month (UTC, YYYY-MM), from the first sign-up to the current month, internal accounts excluded",
+  labelNames: ["month"],
+  registers: [register],
+});
+
+const usageEnvironmentsByProvider = new client.Gauge({
+  name: "openprime_usage_environments_by_provider",
+  help: "Existing environments of non-internal users, by cloud provider",
+  labelNames: ["provider"],
+  registers: [register],
+});
+
+const usageBuildingBlocks = new client.Gauge({
+  name: "openprime_usage_building_blocks",
+  help: "Existing environments of non-internal users that include each building block: kind=service (an enabled service, e.g. eks) or helm_chart (an enabled chart of an enabled Kubernetes service). Top 25 of each kind",
+  labelNames: ["kind", "name"],
+  registers: [register],
+});
+
+// Counted by the worker as each job succeeds (usageMetrics.countSucceededJob),
+// not from the jobs table: deleting an environment deletes its jobs.
+const usageJobsSucceededTotal = new client.Counter({
+  name: "openprime_usage_jobs_succeeded_total",
+  help: "Generate/push jobs that succeeded, by type and the owner's account kind (external, internal)",
+  labelNames: ["type", "account"],
+  registers: [register],
+});
+
+const usageLastRefreshSeconds = new client.Gauge({
+  name: "openprime_usage_last_refresh_timestamp_seconds",
+  help: "Unix time of the last successful refresh of the openprime_usage_* gauges",
+  registers: [register],
+});
+
 // The Sequelize instance whose pool the gauges below report on. Set by
 // startMetricsServer so this module never requires config/database itself
 // (that module validates DB env vars at require time).
@@ -219,6 +299,16 @@ module.exports = {
   bedrockRequestsTotal,
   bedrockRequestDurationSeconds,
   bedrockThrottlesTotal,
+  usageRegisteredUsers,
+  usageNewUsers,
+  usageActiveUsers,
+  usageEnvironments,
+  usageFunnelUsers,
+  usageSignupsByMonth,
+  usageEnvironmentsByProvider,
+  usageBuildingBlocks,
+  usageJobsSucceededTotal,
+  usageLastRefreshSeconds,
   startMetricsServer,
   stopMetricsServer,
 };
