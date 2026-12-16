@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.23.0](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.8...v1.23.0) (2026-12-16)
+
+### 🚀 Features
+
+* **metrics:** record users.last_seen_at and export usage gauges ([263a14c](https://github.com/devopsgroupeu/openprime-app-backend/commit/263a14ccfc69c99dac2095d329eb9a3052c50cee))
+
 ## [1.22.8](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.7...v1.22.8) (2026-12-10)
 
 ### 🏗️ Build System
