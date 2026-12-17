@@ -43,6 +43,9 @@ exports.errorHandler = (err, req, res, _next) => {
   const exposeMessage = statusCode < 500 || err.expose === true;
   res.status(statusCode).json({
     error: (exposeMessage && err.message) || "Internal Server Error",
+    // A code the client acts on (GITHUB_RECONNECT_REQUIRED), set only by code
+    // that means it for the client; err.code itself may be an errno.
+    ...(exposeMessage && err.publicCode && { code: err.publicCode }),
     requestId: req.requestId,
     ...(process.env.NODE_ENV === "development" && { stack: err.stack }),
   });

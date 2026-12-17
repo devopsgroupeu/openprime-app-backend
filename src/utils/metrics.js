@@ -87,6 +87,20 @@ const bedrockThrottlesTotal = new client.Counter({
   registers: [register],
 });
 
+const githubRequestsTotal = new client.Counter({
+  name: "openprime_github_requests_total",
+  help: "GitHub API calls by the GitHub App integration, by operation and outcome (success, error)",
+  labelNames: ["operation", "outcome"],
+  registers: [register],
+});
+
+const githubDeploysTotal = new client.Counter({
+  name: "openprime_github_deploys_total",
+  help: "Pipeline runs OpenPrime dispatched on GitHub, by Terraform action",
+  labelNames: ["action"],
+  registers: [register],
+});
+
 // Product usage (src/services/usageMetrics.js). The gauges are counted in the
 // database on an interval (not at scrape time), internal accounts left out;
 // the jobs counter labels them instead. Exported only by the process that runs
@@ -299,6 +313,8 @@ module.exports = {
   bedrockRequestsTotal,
   bedrockRequestDurationSeconds,
   bedrockThrottlesTotal,
+  githubRequestsTotal,
+  githubDeploysTotal,
   usageRegisteredUsers,
   usageNewUsers,
   usageActiveUsers,

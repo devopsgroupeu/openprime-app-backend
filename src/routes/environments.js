@@ -2,6 +2,7 @@
 const express = require("express");
 const router = express.Router();
 const environmentController = require("../controllers/environmentController");
+const deploymentController = require("../controllers/deploymentController");
 const { validateEnvironment } = require("../validators/environmentValidator");
 const { authenticateToken } = require("../middleware/auth");
 
@@ -18,6 +19,15 @@ router.delete("/:id", authenticateToken, environmentController.deleteEnvironment
 router.post("/:id/generate", authenticateToken, environmentController.generateInfrastructure);
 
 router.post("/:id/push", authenticateToken, environmentController.pushInfrastructure);
+
+// The generated pipeline on GitHub (GitHub App repositories only).
+router.get("/:id/preflight", authenticateToken, deploymentController.preflight);
+
+router.post("/:id/deploy", authenticateToken, deploymentController.deploy);
+
+router.get("/:id/deployment", authenticateToken, deploymentController.getDeployment);
+
+router.post("/:id/deployment/approval", authenticateToken, deploymentController.decide);
 
 router.post(
   "/terraform-backend/create",
@@ -42,6 +52,10 @@ router.statusCodes = {
   "POST /:id/generate": [200, 202, 404, 409, 422],
   "POST /:id/push": [200, 202, 400, 404, 409, 422],
   "POST /terraform-backend/create": [201, 400, 404, 409],
+  "GET /:id/preflight": [200, 404, 409],
+  "POST /:id/deploy": [202, 400, 404, 409, 502, 503],
+  "GET /:id/deployment": [200, 404, 409, 502, 503],
+  "POST /:id/deployment/approval": [202, 400, 404, 409, 502, 503],
 };
 
 module.exports = router;

@@ -134,6 +134,13 @@ const Environment = sequelize.define(
       defaultValue: null,
       comment: "Commit hash pushed by the last successful push job",
     },
+    // The last pipeline run OpenPrime started on GitHub (GitHub App
+    // environments). Cached copies; GitHub is the source of truth.
+    last_deploy_run_id: { type: DataTypes.BIGINT, allowNull: true, defaultValue: null },
+    last_deploy_action: { type: DataTypes.STRING, allowNull: true, defaultValue: null },
+    last_deploy_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+    last_deploy_status: { type: DataTypes.STRING, allowNull: true, defaultValue: null },
+    last_deploy_conclusion: { type: DataTypes.STRING, allowNull: true, defaultValue: null },
     user_id: {
       type: DataTypes.UUID,
       allowNull: true,

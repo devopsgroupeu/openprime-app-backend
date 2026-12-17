@@ -136,3 +136,24 @@ describe("redact", () => {
     expect(redact(cyclic)).toEqual({ name: "x", self: "[Circular]" });
   });
 });
+
+describe("GitHub tokens in free text", () => {
+  it.each([
+    "ghs_abcdefghijklmnopqrstuvwxyz0123",
+    "ghu_abcdefghijklmnopqrstuvwxyz0123",
+    "ghr_abcdefghijklmnopqrstuvwxyz0123",
+    "github_pat_11ABCDEFG0123456789_abcdefghijklmnop",
+  ])("masks %s", (token) => {
+    expect(maskUrlAuth(`git failed for ${token} here`)).toBe("git failed for *** here");
+  });
+
+  it("masks an Authorization header value", () => {
+    expect(maskUrlAuth("AUTHORIZATION: basic eC1hY2Nlc3MtdG9rZW46Z2hz")).toBe(
+      "AUTHORIZATION: basic ***",
+    );
+  });
+
+  it("treats an authorization field as sensitive", () => {
+    expect(isSensitiveKey("Authorization")).toBe(true);
+  });
+});

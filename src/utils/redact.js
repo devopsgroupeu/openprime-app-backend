@@ -8,7 +8,7 @@ const REDACTED = "[REDACTED]";
 // Match sensitive field names after normalising away case and separators, so
 // sshKey / SSH_KEY / ssh-key, accessKeyId / access_key all match one pattern.
 const SENSITIVE_PATTERN =
-  /(sshkey|privatekey|credential|secret|password|passwd|accesskey|apikey|token)/;
+  /(sshkey|privatekey|credential|secret|password|passwd|accesskey|apikey|token|authorization)/;
 
 function isSensitiveKey(key) {
   const normalized = String(key)
@@ -21,9 +21,24 @@ function isSensitiveKey(key) {
 // `user:pass@` and a bare `token@` (GitHub/GitLab accept a PAT as the username).
 const URL_AUTH_RE = /([a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+(:[^/\s@]+)?@/gi;
 
+// GitHub tokens by their documented prefixes (installation ghs_, user ghu_,
+// refresh ghr_, OAuth gho_, classic ghp_, fine-grained github_pat_), and the
+// value of an Authorization header, wherever they appear in free text such as
+// a git or HTTP error message.
+const GITHUB_TOKEN_RE = /\b(gh[psuor]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g;
+const AUTH_HEADER_RE = /\b(authorization:\s*(?:basic|bearer|token)\s+)[A-Za-z0-9+/=._-]+/gi;
+
+function maskTokens(value) {
+  return typeof value === "string"
+    ? value.replace(GITHUB_TOKEN_RE, "***").replace(AUTH_HEADER_RE, "$1***")
+    : value;
+}
+
 function maskUrlAuth(value) {
   return typeof value === "string"
-    ? value.replace(URL_AUTH_RE, (_match, scheme, pass) => `${scheme}***${pass ? ":***" : ""}@`)
+    ? maskTokens(
+        value.replace(URL_AUTH_RE, (_match, scheme, pass) => `${scheme}***${pass ? ":***" : ""}@`),
+      )
     : value;
 }
 
@@ -44,4 +59,4 @@ function redact(input, seen = new WeakSet()) {
   return out;
 }
 
-module.exports = { redact, maskUrlAuth, isSensitiveKey, REDACTED };
+module.exports = { redact, maskUrlAuth, maskTokens, isSensitiveKey, REDACTED };

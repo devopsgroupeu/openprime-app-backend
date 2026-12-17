@@ -13,6 +13,9 @@ repos:
       - id: check-executables-have-shebangs
       - id: check-merge-conflict
       - id: detect-private-key
+        # Key headers in a parser's comments/regex and in tests that check a
+        # generated key's format; none of these files holds a real key.
+        exclude: ^(src/utils/sshKey\.js|tests/(sshKeyPair|githubEnvironmentBinding|githubDelivery)\.test\.js)$
       - id: detect-aws-credentials
         args: [--allow-missing-credentials]
 

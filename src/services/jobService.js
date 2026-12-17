@@ -42,7 +42,11 @@ class JobService {
    * lock for the same repo+branch.
    */
   async enqueue(type, environment, { idempotencyKey = null, userId = null } = {}) {
-    const repoUrl = type === "push" ? environment.git_repository?.url || null : null;
+    // A GitHub App repository is locked by its id, which survives a rename.
+    const git = environment.git_repository;
+    const repoKey =
+      git?.provider === "github-app" && git.repositoryId ? `github:${git.repositoryId}` : git?.url;
+    const repoUrl = type === "push" ? repoKey || null : null;
     const branch = type === "push" ? environment.git_repository?.branch || "HEAD" : null;
     const ownerId = userId || environment.user_id || null;
 
