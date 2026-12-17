@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.24.0](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.23.0...v1.24.0) (2026-12-17)
+
+### 🚀 Features
+
+* **github:** connect repositories through a github app ([#103](https://github.com/devopsgroupeu/openprime-app-backend/issues/103)) ([549b578](https://github.com/devopsgroupeu/openprime-app-backend/commit/549b578a23a4c8bd71b8d82b1fcefd3fdcd8b6dd))
+
 ## [1.23.0](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.8...v1.23.0) (2026-12-16)
 
 ### 🚀 Features
