@@ -15,6 +15,7 @@ const { logger } = require("../utils/logger");
 const jobService = require("./jobService");
 const environmentService = require("./environmentService");
 const githubDeliveryService = require("./githubDeliveryService");
+const { countSucceededJob, zeroJobSeries } = require("./usageMetrics");
 const {
   jobsTotal,
   jobDurationSeconds,
@@ -164,6 +165,8 @@ async function executeJob(job) {
 
     await jobService.markSucceeded(job, result);
     observeJob(job, "succeeded", startedAt);
+    // Not awaited, and never throws: the job has succeeded whatever happens here.
+    countSucceededJob(job);
   } catch (error) {
     logger.error("Job execution failed", { jobId: job.id, type: job.type, error: error.message });
     // A 422 generation failure (OP-214) is the user's problem to act on, not a
@@ -249,6 +252,7 @@ async function startWorker() {
       jobDurationSeconds.zero({ type, outcome });
     }
   }
+  zeroJobSeries();
   // Startup recovery sweep: reclaim jobs a prior (now-dead) worker left
   // running (SIGKILL/OOM/node failure never runs stopWorker). Runs once —
   // startWorker is idempotent, so this only executes on the first call. Safe

@@ -74,6 +74,7 @@ jest.mock("../src/config/database", () => ({
 jest.mock("../src/services/userService", () => ({
   getUserByKeycloakId: jest.fn().mockResolvedValue({ id: 1, username: "testuser" }),
   findOrCreateUser: jest.fn().mockResolvedValue({ id: 1, username: "testuser" }),
+  touchLastSeen: jest.fn().mockResolvedValue(true),
 }));
 
 jest.mock("../src/services/environmentService", () => ({

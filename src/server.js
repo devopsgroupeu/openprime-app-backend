@@ -16,6 +16,7 @@ const { prefetchSigningKeys } = require("./middleware/auth");
 const { sequelize, initializeDatabase, closeConnection } = require("./config/database");
 const { migrateOnStartup } = require("./config/umzug");
 const { startWorker, stopWorker } = require("./services/jobProcessor");
+const { startUsageMetrics, stopUsageMetrics } = require("./services/usageMetrics");
 
 // Validate required environment variables
 const requiredEnvVars = ["PORT", "FRONTEND_URL"];
@@ -168,8 +169,12 @@ async function startServer() {
 
     // Async job worker (generate/push). In-process by default; disable with
     // WORKER_ENABLED=false (e.g. when running a dedicated worker process).
+    // The product usage gauges go with it (src/services/usageMetrics.js): in
+    // production the dedicated worker pod exports them, so the API replicas
+    // do not each count the same numbers.
     if (process.env.WORKER_ENABLED !== "false") {
       startWorker();
+      startUsageMetrics({ sequelize });
     }
 
     // Graceful shutdown: stop claiming new jobs, drain in-flight work, requeue
@@ -177,6 +182,7 @@ async function startServer() {
     // push is no longer glued to an HTTP request).
     const shutdown = async (signal) => {
       logger.info(`${signal} received, shutting down gracefully`);
+      stopUsageMetrics();
       await stopWorker();
       server.close(async () => {
         await closeConnection();

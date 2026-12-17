@@ -2,6 +2,30 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.23.0](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.8...v1.23.0) (2026-12-16)
+
+### 🚀 Features
+
+* **metrics:** record users.last_seen_at and export usage gauges ([263a14c](https://github.com/devopsgroupeu/openprime-app-backend/commit/263a14ccfc69c99dac2095d329eb9a3052c50cee))
+
+## [1.22.8](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.7...v1.22.8) (2026-12-10)
+
+### 🏗️ Build System
+
+* **deps:** bump node ([#105](https://github.com/devopsgroupeu/openprime-app-backend/issues/105)) ([df01673](https://github.com/devopsgroupeu/openprime-app-backend/commit/df016737a5fba6fce3c876fa35aa4982fa84403e))
+
+## [1.22.7](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.6...v1.22.7) (2026-12-10)
+
+### 🏗️ Build System
+
+* **deps:** bump the npm-production group across 1 directory with 4 updates ([#104](https://github.com/devopsgroupeu/openprime-app-backend/issues/104)) ([40a01ba](https://github.com/devopsgroupeu/openprime-app-backend/commit/40a01ba3ca3145e0a5ff25af5877c10f6a425202))
+
+## [1.22.6](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.5...v1.22.6) (2026-12-10)
+
+### 🐛 Bug Fixes
+
+* **ai:** disable thinking and raise max tokens for aura chat ([#102](https://github.com/devopsgroupeu/openprime-app-backend/issues/102)) ([b8bf0ea](https://github.com/devopsgroupeu/openprime-app-backend/commit/b8bf0ea1d01a195eb610edb704e04d12989b06cf))
+
 ## [1.22.5](https://github.com/devopsgroupeu/openprime-app-backend/compare/v1.22.4...v1.22.5) (2026-12-03)
 
 ### 🐛 Bug Fixes

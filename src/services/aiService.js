@@ -75,6 +75,19 @@ async function sendWithRetry(operation, cmd, signal, maxRetries = 5) {
   throw new Error("Max retries reached due to throttling.");
 }
 
+// Claude Haiku 5.5 thinks by default and its reasoning counts against
+// maxTokens: at 400 the whole budget went to reasoning and Aura answered with
+// no text. A chat answer needs no reasoning, and 1500 tokens fit a whole one.
+const INFERENCE = {
+  inferenceConfig: { maxTokens: 1500 },
+  additionalModelRequestFields: { thinking: { type: "disabled" } },
+};
+
+// An answer without text reaches the user as an error: say why in the log.
+function warnIfEmpty(text, stopReason) {
+  if (!text) console.warn("Bedrock answered with no text, stop reason:", stopReason);
+}
+
 // Run one chat turn. `system` and `messages` are already in Bedrock's format,
 // built and sanitised by buildChatRequest (src/services/aiChatRequest.js).
 async function streamChat({ system, messages }, onChunk, { signal } = {}) {
@@ -83,7 +96,7 @@ async function streamChat({ system, messages }, onChunk, { signal } = {}) {
       modelId: MODEL_ID,
       system,
       messages,
-      inferenceConfig: { maxTokens: 400 },
+      ...INFERENCE,
     });
 
     // Timed through the end of the stream: a stream that breaks midway is a
@@ -92,14 +105,17 @@ async function streamChat({ system, messages }, onChunk, { signal } = {}) {
       const res = await sendWithRetry("ConverseStream", cmd, signal);
 
       let text = "";
+      let stopReason;
 
       for await (const event of res.stream) {
         signal?.throwIfAborted();
         if (event.contentBlockDelta?.delta?.text) {
           text += event.contentBlockDelta.delta.text;
         }
+        if (event.messageStop) stopReason = event.messageStop.stopReason;
       }
 
+      warnIfEmpty(text, stopReason);
       return text;
     });
 
@@ -113,11 +129,12 @@ async function streamChat({ system, messages }, onChunk, { signal } = {}) {
       modelId: MODEL_ID,
       system,
       messages,
-      inferenceConfig: { maxTokens: 400 },
+      ...INFERENCE,
     });
 
     const res = await observeBedrockCall("Converse", () => sendWithRetry("Converse", cmd, signal));
     const text = res?.output?.message?.content?.map((c) => c.text).join("") || "";
+    warnIfEmpty(text, res?.stopReason);
     onChunk(text, { done: true });
   }
 }
